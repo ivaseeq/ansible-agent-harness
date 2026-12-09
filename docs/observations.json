@@ -1,0 +1,333 @@
+{
+  "shared_dir": [
+    {
+      "phase": "bad",
+      "rc": 2,
+      "status": "failed",
+      "events": [
+        {
+          "event": "runner_on_failed",
+          "task": "Install message",
+          "host": "lab",
+          "changed": false,
+          "msg": "dest is required"
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {},
+        "dark": {},
+        "failures": {
+          "lab": 1
+        },
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {}
+      },
+      "verification": "ABSENT"
+    },
+    {
+      "phase": "check",
+      "rc": 0,
+      "status": "successful",
+      "events": [
+        {
+          "event": "runner_on_ok",
+          "task": "Install message",
+          "host": "lab",
+          "changed": true,
+          "msg": ""
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {
+          "lab": 1
+        },
+        "dark": {},
+        "failures": {},
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {
+          "lab": 1
+        }
+      },
+      "verification": "ABSENT"
+    },
+    {
+      "phase": "first",
+      "rc": 0,
+      "status": "successful",
+      "events": [
+        {
+          "event": "runner_on_ok",
+          "task": "Install message",
+          "host": "lab",
+          "changed": true,
+          "msg": ""
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {
+          "lab": 1
+        },
+        "dark": {},
+        "failures": {},
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {
+          "lab": 1
+        }
+      },
+      "verification": "ABSENT"
+    },
+    {
+      "phase": "second",
+      "rc": 0,
+      "status": "successful",
+      "events": [
+        {
+          "event": "runner_on_ok",
+          "task": "Install message",
+          "host": "lab",
+          "changed": true,
+          "msg": ""
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {
+          "lab": 1
+        },
+        "dark": {},
+        "failures": {},
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {
+          "lab": 1
+        }
+      },
+      "verification": "ABSENT"
+    }
+  ],
+  "fresh_dir": [
+    {
+      "phase": "bad",
+      "rc": 2,
+      "status": "failed",
+      "events": [
+        {
+          "event": "runner_on_failed",
+          "task": "Install message",
+          "host": "lab",
+          "changed": false,
+          "msg": "dest is required"
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {},
+        "dark": {},
+        "failures": {
+          "lab": 1
+        },
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {}
+      },
+      "verification": "ABSENT"
+    },
+    {
+      "phase": "check",
+      "rc": 0,
+      "status": "successful",
+      "events": [
+        {
+          "event": "runner_on_ok",
+          "task": "Install message",
+          "host": "lab",
+          "changed": true,
+          "msg": ""
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {
+          "lab": 1
+        },
+        "dark": {},
+        "failures": {},
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {
+          "lab": 1
+        }
+      },
+      "verification": "ABSENT"
+    },
+    {
+      "phase": "first",
+      "rc": 0,
+      "status": "successful",
+      "events": [
+        {
+          "event": "runner_on_ok",
+          "task": "Install message",
+          "host": "lab",
+          "changed": true,
+          "msg": ""
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {
+          "lab": 1
+        },
+        "dark": {},
+        "failures": {},
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {
+          "lab": 1
+        }
+      },
+      "verification": "640\nowner=\"ops\" price=$5 path=C:\\staging"
+    },
+    {
+      "phase": "second",
+      "rc": 0,
+      "status": "successful",
+      "events": [
+        {
+          "event": "runner_on_ok",
+          "task": "Install message",
+          "host": "lab",
+          "changed": false,
+          "msg": ""
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {
+          "lab": 1
+        },
+        "dark": {},
+        "failures": {},
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {}
+      },
+      "verification": "640\nowner=\"ops\" price=$5 path=C:\\staging"
+    }
+  ],
+  "diagnostics": [
+    {
+      "pattern": "target",
+      "rc": 0,
+      "hosts": [
+        {
+          "host": "lab",
+          "mode": "0640",
+          "exists": true,
+          "changed": false
+        }
+      ],
+      "stats": {
+        "skipped": {},
+        "ok": {
+          "lab": 1
+        },
+        "dark": {},
+        "failures": {},
+        "ignored": {},
+        "rescued": {},
+        "processed": {
+          "lab": 1
+        },
+        "changed": {}
+      }
+    },
+    {
+      "pattern": "missing_fixture_group",
+      "rc": 0,
+      "hosts": [],
+      "stats": {
+        "skipped": {},
+        "ok": {},
+        "dark": {},
+        "failures": {},
+        "ignored": {},
+        "rescued": {},
+        "processed": {},
+        "changed": {}
+      }
+    }
+  ],
+  "mcp_lint": {
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Linting completed for file: /work/project/bad.yml\n✅ No issues found."
+        }
+      ]
+    },
+    "jsonrpc": "2.0",
+    "id": 3
+  },
+  "signature_fixture": [
+    "unsigned rc=255",
+    "code rc=1",
+    "vars rc=1",
+    "inventory rc=1",
+    "intact rc=0",
+    "640",
+    "owner=\"ops\" price=$5 path=C:\\staging"
+  ],
+  "command_argv": {
+    "rc": 0,
+    "input": "owner=\"ops team\" path=$HOME/data; C:\\stage",
+    "stdout": "owner=\"ops team\" path=$HOME/data; C:\\stage",
+    "equal": true
+  },
+  "mcp_navigator": {
+    "version": "ansible-navigator 26.11.1",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "ansible-navigator run completed for file: /work/project/site.yml:\n\n✅ **Playbook executed successfully!**\n\n**📋 Configuration Used:**\n- **Output Mode:** stdout (default - shows full output)\n- **Environment:** venv (auto-detected) → /usr/local\n- **Execution Environment:** disabled (using local Ansible)\n\n**ℹ️  What This Means:**\n- **By default**, ansible-navigator uses 'stdout' mode (full output)\n- You can use 'stdout-minimal' for less output or 'interactive' for a text UI\n- Detected virtual environment, so execution environment was automatically disabled\n- Using your local Ansible installation from the venv\n\n**🔧 Want to customize? Just ask me to:**\n- \"Run with minimal output\" → Uses stdout-minimal mode\n- \"Run in interactive mode\" → Uses interactive TUI\n- \"Use venv\" → Forces virtual environment\n- \"Use system ansible\" → Forces system PATH\n- \"Disable execution environment\" → Uses local Ansible (no Podman)\n\nOutput:\n/usr/local/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:18: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n  from cryptography.hazmat.primitives.asymmetric.dsa import (\n\r\nPLAY [Deploy lab message] ******************************************************\n\r\nTASK [Install message] *********************************************************\nchanged: [lab]\n\r\nPLAY RECAP *********************************************************************\r\nlab                        : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   \n\n"
+        }
+      ]
+    },
+    "verification": [
+      "640",
+      "owner=\"ops\" price=$5 path=C:\\staging"
+    ]
+  }
+}
