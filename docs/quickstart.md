@@ -1,0 +1,57 @@
+# Quickstart
+
+Run these commands from an authorized checkout with [uv 0.13.13](https://github.com/astral-sh/uv/releases/tag/0.13.13) and a local Docker Engine with Linux containers, BuildKit, and a Unix socket. The dependency install and image build need access to the package and base-image sources. Lab runs use containers with networking disabled.
+
+## Install the stdio launcher
+
+```sh
+uv venv --python 3.13.18 .venv
+uv pip install --python .venv/bin/python --default-index https://pypi.org/simple \
+  --require-hashes --only-binary=:all: -r requirements.lock
+uv pip install --offline --python .venv/bin/python --no-deps --no-build-isolation .
+uv pip check --python .venv/bin/python
+```
+
+## Connect with a fixed image
+
+```sh
+docker build --target current --tag ansible-agent-harness:local .
+docker image inspect --format '{{.Id}}' ansible-agent-harness:local
+```
+
+Set the following fields in your stdio MCP client's server entry. Replace the path with the launcher's absolute path and the example digest with the full local image ID printed by Docker. To use `compat` as a fixed image, build with `--target compat` and inspect the resulting tag.
+
+```json
+{
+  "command": "/absolute/path/to/ansible-agent-harness/.venv/bin/ansible-harness-stdio",
+  "args": ["--image", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+}
+```
+
+The client must be able to find the local `docker` CLI and access its Unix socket. If your client supplies its own process environment, include Docker in its executable search path and set `DOCKER_HOST` there if needed to identify the local socket.
+
+## Let the agent choose an environment
+
+For catalog mode, keep the same command and use these arguments in place of the previous `args`.
+
+```json
+["--catalog", "/absolute/path/to/ansible-agent-harness/examples/environments.json"]
+```
+
+Call `list_environments` with `{}`, then call `prepare_environment` with `{"profile":"current"}` or `{"profile":"compat"}`. Allow at least 12 minutes for a client call that includes a cold image build. On success, the result includes a verified local image ID and the installed versions. Add the same `profile` to each lab tool call. Use `environment_info` to read the versions and `search_modules` with `{"profile":"compat","query":"synchronize","collection":"ansible.posix"}` to find the installed module. Then pass its fully qualified name to `describe_module`.
+
+The operator controls the catalog, Dockerfiles, and build contexts. Paths in the catalog resolve relative to the catalog file, so preserve that layout when copying it or update the paths. The MCP client supplies the name of an existing profile. The built-in profiles use base image digests, pinned Python wheel hashes, and a SHA-256-verified collection archive installed offline. The server verifies the exact Python, Ansible Core, Runner, and additional collection versions before routing calls to a prepared profile. Docker may keep the images and build cache. Each file run uses a fresh temporary target.
+
+## Validate and preview a playbook
+
+Use the text of [`examples/copy.yml`](../examples/copy.yml) as the `playbook` value. This JSON object shows the arguments to pass to `validate_playbook` in fixed-image mode.
+
+```json
+{
+  "playbook": "- hosts: lab\n  gather_facts: false\n  tasks:\n    - ansible.builtin.copy:\n        dest: message.txt\n        content: |\n          owner=\"ops\" price=$5 path=C:\\staging\n        mode: \"0640\"\n"
+}
+```
+
+Expect `status: valid` and a `revision`. Send the same arguments to `preview_playbook` and check for a passing `check` phase with a passing `absent` postcondition. Add `"include_diff": true` when you want the native diff for this example and are comfortable exposing the fixture content to your client. For a one-time write on a clean lab target, call `apply_playbook` and look for the passing `exact` postcondition. Call `test_playbook` separately to test idempotency.
+
+[MCP API and troubleshooting](api.md)

@@ -1,0 +1,179 @@
+import json
+import os
+import sysconfig
+import tempfile
+import unittest
+from datetime import timedelta
+from importlib.metadata import version
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.shared.exceptions import McpError
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(
+    os.environ.get("HARNESS_TEST_PROFILES"), "Set HARNESS_TEST_PROFILES to exercise Docker builds"
+)
+class ProfilesTest(unittest.IsolatedAsyncioTestCase):
+    async def test_real_catalog_build_and_yaml_operations(self):
+        catalog = json.loads((ROOT / "examples/environments.json").read_bytes())
+        for entry in catalog.values():
+            entry["context"] = str(ROOT)
+        catalog["bad"] = {**catalog["current"], "python": "0.0.0"}
+        yaml = (ROOT / "examples/copy.yml").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            policy = Path(directory) / "catalog.json"
+            incompatible = Path(directory) / "incompatible"
+            incompatible.mkdir()
+            base = next(
+                line
+                for line in (ROOT / "Dockerfile").read_text().splitlines()
+                if line.endswith(" AS current")
+            )
+            (incompatible / "Dockerfile").write_text(
+                base + "\nRUN --network=none pip install --no-index ansible-core==0.0.0\n",
+            )
+            catalog["unresolved"] = {**catalog["current"], "context": str(incompatible)}
+            policy.write_text(json.dumps(catalog))
+            params = StdioServerParameters(
+                command=str(Path(sysconfig.get_path("scripts")) / "ansible-harness-stdio"),
+                args=["--catalog", str(policy)],
+                env={
+                    key: os.environ[key]
+                    for key in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
+                    if key in os.environ
+                },
+            )
+            async with (
+                stdio_client(params) as (read, write),
+                ClientSession(
+                    read,
+                    write,
+                    read_timeout_seconds=timedelta(minutes=12),
+                ) as client,
+            ):
+                initialized = await client.initialize()
+                self.assertEqual(initialized.protocolVersion, "2025-11-25")
+                self.assertEqual(initialized.serverInfo.version, version("ansible-agent-harness"))
+                marker = "private_catalog_marker"
+                for arguments in ({"content": marker}, {"profile": "current", "content": marker}):
+                    with self.subTest(arguments=arguments):
+                        with self.assertRaises(McpError) as caught:
+                            await client.call_tool(marker, arguments)
+                        self.assertEqual(caught.exception.error.code, -32602)
+                        self.assertEqual(caught.exception.error.message, "Unknown tool")
+                        self.assertIsNone(caught.exception.error.data)
+                invalid_catalog = await client.call_tool("list_environments", {"content": marker})
+                self.assertTrue(invalid_catalog.isError)
+                self.assertEqual(
+                    invalid_catalog.structuredContent["errors"][0]["code"], "invalid_tool_arguments"
+                )
+                self.assertNotIn(marker, invalid_catalog.model_dump_json())
+                tools = {item.name: item for item in (await client.list_tools()).tools}
+                schema = tools["preview_playbook"].outputSchema
+                self.assertEqual(schema["type"], "object")
+                self.assertTrue(schema["anyOf"])
+                self.assertIn("profile", tools["preview_playbook"].inputSchema["required"])
+                for tool in tools.values():
+                    Draft202012Validator.check_schema(tool.inputSchema)
+                    if tool.outputSchema is not None:
+                        Draft202012Validator.check_schema(tool.outputSchema)
+                config = await client.call_tool("list_environments")
+                self.assertEqual(len(config.structuredContent["profiles"]), 4)
+                unknown = await client.call_tool("prepare_environment", {"profile": "missing"})
+                self.assertEqual(
+                    unknown.structuredContent["errors"][0]["code"], "unknown_environment_profile"
+                )
+                unprepared = await client.call_tool("describe_copy", {"profile": "current"})
+                self.assertTrue(unprepared.isError)
+                Draft202012Validator(tools["describe_copy"].outputSchema).validate(
+                    unprepared.structuredContent
+                )
+                self.assertEqual(
+                    unprepared.structuredContent["errors"][0]["code"], "environment_not_prepared"
+                )
+                ids = set()
+                revisions = set()
+                for profile in ("current", "compat"):
+                    args = {"profile": profile}
+                    response = await client.call_tool("prepare_environment", args)
+                    self.assertFalse(response.isError, response.structuredContent)
+                    description = response.structuredContent
+                    for field in ("python", "ansible_core", "ansible_runner", "collections"):
+                        self.assertEqual(description[field], catalog[profile][field])
+                    ids.add(description["environment_id"])
+                    module = (
+                        "ansible.builtin.copy"
+                        if profile == "current"
+                        else "ansible.posix.synchronize"
+                    )
+                    discovered = await client.call_tool(
+                        "search_modules",
+                        {
+                            **args,
+                            "query": "synchronize",
+                            "collection": "ansible.posix",
+                        },
+                    )
+                    self.assertFalse(discovered.isError)
+                    self.assertEqual(
+                        discovered.structuredContent["environment_id"],
+                        description["environment_id"],
+                    )
+                    matches = [row["module"] for row in discovered.structuredContent["modules"]]
+                    self.assertEqual(matches, [] if profile == "current" else [module])
+                    documented = await client.call_tool(
+                        "describe_module", {**args, "module": module}
+                    )
+                    self.assertFalse(documented.isError, documented.structuredContent)
+                    self.assertEqual(
+                        documented.structuredContent["environment_id"],
+                        description["environment_id"],
+                    )
+                    self.assertIn("dest", documented.structuredContent["options"])
+                    result = await client.call_tool(
+                        "preview_playbook", {**args, "playbook": yaml, "include_diff": True}
+                    )
+                    self.assertFalse(result.isError, result.structuredContent)
+                    report = result.structuredContent
+                    self.assertEqual(report["environment_id"], description["environment_id"])
+                    revisions.add(report["revision"])
+                    (phase,) = report["phases"]
+                    self.assertEqual(phase["phase"], "check")
+                    self.assertEqual(phase["postcondition"]["expected"], "absent")
+                    self.assertIn("owner=", phase["diff"]["copy-1"][0]["after"])
+                    invalid = await client.call_tool("preview_playbook", {**args, "playbook": []})
+                    self.assertTrue(invalid.isError)
+                    Draft202012Validator(schema).validate(invalid.structuredContent)
+                    self.assertEqual(
+                        invalid.structuredContent["environment_id"], description["environment_id"]
+                    )
+                    result = await client.call_tool("apply_playbook", {**args, "playbook": yaml})
+                    self.assertFalse(result.isError, result.structuredContent)
+                    (phase,) = result.structuredContent["phases"]
+                    self.assertEqual(phase["phase"], "apply")
+                    self.assertEqual(phase["postcondition"]["expected"], "exact")
+                    self.assertNotIn("owner=", json.dumps(result.structuredContent))
+                self.assertEqual(len(ids), 2)
+                self.assertEqual(len(revisions), 1)
+                mismatch = await client.call_tool("prepare_environment", {"profile": "bad"})
+                self.assertTrue(mismatch.isError)
+                self.assertEqual(
+                    mismatch.structuredContent["errors"][0]["code"], "environment_version_mismatch"
+                )
+                failed_build = await client.call_tool(
+                    "prepare_environment", {"profile": "unresolved"}
+                )
+                self.assertTrue(failed_build.isError)
+                self.assertEqual(
+                    failed_build.structuredContent["errors"][0]["code"], "environment_build_failed"
+                )
+                reused = await client.call_tool("prepare_environment", {"profile": "current"})
+                self.assertFalse(reused.isError)
+                self.assertEqual(
+                    reused.structuredContent["ansible_core"], catalog["current"]["ansible_core"]
+                )

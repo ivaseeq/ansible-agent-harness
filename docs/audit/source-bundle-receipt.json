@@ -1,0 +1,36 @@
+{
+  "audit_date": "2026-12-10",
+  "scope": "local source and notice audit for two exact Linux arm64 worker digests",
+  "archive": {
+    "filename": "ansible-harness-arm64-source-notices.tar",
+    "sha256": "c8942edfb76a9f2749dc1d12a971f56edebdf434807611183318b2b7660f39ac",
+    "bytes": 508436480,
+    "file_count": 1359
+  },
+  "profile_manifests": {
+    "current": {
+      "docker_image_id": "sha256:8f83db4506e3db68118f16ad314f42b912e21505da213fd1a3d959a225842c04",
+      "oci_platform_manifest_digest": "sha256:34afbaddc9f5123935a9771e5743a2fd43ce3bbc5e22fc93758aba1b4e61d686",
+      "platform": "linux/arm64",
+      "manifest_sha256": "7a78cdc94f7840c57cb19b0e0cb870ac2d01808fee3b02528adae8d464b8ba37",
+      "file_count": 1298
+    },
+    "compat": {
+      "docker_image_id": "sha256:fc58216ce7980d50e71e5634944d50948ee281d5a4ca3c7b31bd0995f1bcfeba",
+      "oci_platform_manifest_digest": "sha256:99af80335c9b0827b6e89e9a467651ba08c5740cfad83a3070dc84393f3bfae1",
+      "platform": "linux/arm64",
+      "manifest_sha256": "636f69496a1959ffda4de972528b4c6e2877b89477fda94be299bfc8327f55e8",
+      "file_count": 1264
+    }
+  },
+  "audit_catalog_sha256": {
+    "image-license-evidence.json": "1d61c313dd1dc11f1708cd7158410fdce0ffcf93960e36fb7e94024f95cbe622",
+    "base-image-sources.json": "0c12c3d8ad244bb017dc83d58ef97ce3b21e29d0b3e03d2362d54a93c65fc39f",
+    "python-native-sources.json": "9678171736812718c25fdbe60ee8b7d3edac760f6a55037ff54f10ffb48f88cc",
+    "source-bundle-extras.json": "386cea8e0f513b7a069e82461e39f94e9789b1a000724011e7379e4773eef46f"
+  },
+  "verified_export_sha256": {
+    "current": "c123485ab11e3ddd887effef93b34c1f2c2e6d8fed0ae8da6884a9dd38656569",
+    "compat": "889a5854115fb21c3117b34282c06719a0a9a4a516bb263767445006bb21e05d"
+  }
+}

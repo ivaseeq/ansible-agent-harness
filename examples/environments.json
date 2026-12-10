@@ -1,0 +1,18 @@
+{
+  "current": {
+    "context": "..",
+    "target": "current",
+    "python": "3.13.18",
+    "ansible_core": "2.20.12",
+    "ansible_runner": "2.4.3",
+    "collections": {}
+  },
+  "compat": {
+    "context": "..",
+    "target": "compat",
+    "python": "3.12.16",
+    "ansible_core": "2.19.15",
+    "ansible_runner": "2.4.3",
+    "collections": {"ansible.posix": "2.1.0"}
+  }
+}

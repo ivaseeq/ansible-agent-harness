@@ -1,0 +1,207 @@
+"""Select and prepare local images from the operator catalog."""
+
+import asyncio
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from mcp import types
+from mcp.server import Server
+from mcp.server.stdio import stdio_server
+
+from harness.client import docker_local, session
+from harness.server import HARNESS_VERSION, protect_stdio_logs, reject_unknown_tools
+from harness.server import list_tools as lab_tools
+from harness.server import tools as worker_tools
+
+VERSION_FIELDS = ("python", "ansible_core", "ansible_runner", "collections")
+PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def load_catalog(path):
+    path = Path(path).resolve()
+    profiles = json.loads(path.read_bytes())
+    if not isinstance(profiles, dict) or not profiles:
+        raise ValueError("The environment catalog must contain at least one profile.")
+    for name, profile in profiles.items():
+        if (
+            not PROFILE_ID.fullmatch(name)
+            or not isinstance(profile, dict)
+            or set(profile)
+            != {
+                "context",
+                "target",
+                *VERSION_FIELDS,
+            }
+        ):
+            raise ValueError("Invalid environment catalog entry.")
+        if not all(isinstance(profile[key], str) for key in ("context", *VERSION_FIELDS[:-1])):
+            raise ValueError("The build context and exact versions must be strings.")
+        if not isinstance(profile["target"], str) or not PROFILE_ID.fullmatch(profile["target"]):
+            raise ValueError("Specify a valid Dockerfile build stage.")
+        collections = profile["collections"]
+        if not isinstance(collections, dict) or not all(
+            isinstance(v, str) for v in collections.values()
+        ):
+            raise ValueError("Provide a mapping from collection names to exact versions.")
+        profile["context"] = (path.parent / profile["context"]).resolve()
+    return profiles
+
+
+def build_image(context, target):
+    completed = subprocess.run(
+        [
+            *docker_local(),
+            "build",
+            "--builder",
+            "default",
+            "--quiet",
+            "--target",
+            target,
+            str(context),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    image = completed.stdout.strip()
+    if not IMAGE_ID.fullmatch(image):
+        raise ValueError("The build did not return a local image ID.")
+    return image
+
+
+def error(code):
+    return types.CallToolResult(
+        isError=True,
+        structuredContent={"status": "error", "errors": [{"code": code}]},
+        content=[types.TextContent(type="text", text=code)],
+    )
+
+
+def serve_catalog(profiles):
+    server = Server("ansible-agent-harness-catalog", version=HARNESS_VERSION)
+    prepared = {}
+    builds = {}
+    worker = asyncio.Lock()
+    profile_field = {"type": "string", "enum": list(profiles)}
+    catalog_tools = {
+        "list_environments": "List the versions offered by the operator's catalog.",
+        "prepare_environment": "Build a profile and verify the installed versions.",
+    }
+
+    @server.list_tools()
+    async def tools():
+        definitions = [
+            types.Tool(
+                name="list_environments",
+                description=catalog_tools["list_environments"],
+                inputSchema={"type": "object", "additionalProperties": False},
+            ),
+            types.Tool(
+                name="prepare_environment",
+                description=catalog_tools["prepare_environment"],
+                inputSchema={
+                    "type": "object",
+                    "properties": {"profile": profile_field},
+                    "required": ["profile"],
+                    "additionalProperties": False,
+                },
+            ),
+        ]
+        for tool in await lab_tools():
+            tool.inputSchema["properties"]["profile"] = profile_field
+            tool.inputSchema["required"].append("profile")
+            tool.outputSchema = {
+                "type": "object",
+                "anyOf": [
+                    tool.outputSchema,
+                    {
+                        "type": "object",
+                        "required": ["status", "errors"],
+                        "properties": {"status": {"const": "error"}, "errors": {"type": "array"}},
+                    },
+                ],
+            }
+            definitions.append(tool)
+        return definitions
+
+    async def prepare(profile):
+        expected = {key: profiles[profile][key] for key in VERSION_FIELDS}
+        try:
+            image = await asyncio.to_thread(
+                build_image, profiles[profile]["context"], profiles[profile]["target"]
+            )
+        except subprocess.TimeoutExpired:
+            return error("environment_build_timeout")
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            return error("environment_build_failed")
+        try:
+            async with session(image) as client:
+                result = await client.call_tool("environment_info")
+            if result.isError:
+                return error("environment_probe_failed")
+            data = result.structuredContent or {}
+            if data.get("environment_id") != image or any(
+                data.get(key) != value for key, value in expected.items()
+            ):
+                return error("environment_version_mismatch")
+        except Exception:
+            return error("environment_probe_failed")
+        prepared[profile] = data
+        return {**data, "profile": profile}
+
+    @server.call_tool(validate_input=False)
+    async def call_tool(name, arguments):
+        if name == "list_environments":
+            if arguments:
+                return error("invalid_tool_arguments")
+            return {
+                "status": "ok",
+                "profiles": [
+                    {
+                        "profile": key,
+                        **{field: entry[field] for field in VERSION_FIELDS},
+                        "prepared": key in prepared,
+                    }
+                    for key, entry in profiles.items()
+                ],
+            }
+        profile = arguments.get("profile")
+        if not isinstance(profile, str) or profile not in profiles:
+            return error("unknown_environment_profile")
+        if name == "prepare_environment":
+            if set(arguments) != {"profile"}:
+                return error("invalid_tool_arguments")
+            if profile in prepared:
+                return {**prepared[profile], "profile": profile}
+            if profile not in builds or builds[profile].done():
+                builds[profile] = asyncio.create_task(prepare(profile))
+            return await asyncio.shield(builds[profile])
+        if profile not in prepared:
+            return error("environment_not_prepared")
+        if worker.locked():
+            return error("lab_busy")
+        try:
+            async with worker:
+                async with session(prepared[profile]["environment_id"]) as client:
+                    return await client.call_tool(
+                        name, {k: v for k, v in arguments.items() if k != "profile"}
+                    )
+        except Exception:
+            return error("environment_unavailable")
+
+    reject_unknown_tools(server, worker_tools.keys() | catalog_tools.keys())
+
+    async def run():
+        async with stdio_server() as (read, write):
+            await server.run(read, write, server.create_initialization_options())
+
+    return run()
+
+
+def run_catalog(filename):
+    protect_stdio_logs()
+    asyncio.run(serve_catalog(load_catalog(filename)))

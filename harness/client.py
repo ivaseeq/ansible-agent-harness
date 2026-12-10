@@ -1,0 +1,98 @@
+"""Local stdio launcher and CI retest client."""
+
+import argparse
+import asyncio
+import os
+import re
+import shutil
+import subprocess
+from contextlib import asynccontextmanager
+from datetime import timedelta
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+def docker_local() -> list[str]:
+    docker = shutil.which("docker")
+    if not docker:
+        raise RuntimeError("The Docker CLI is required.")
+    endpoint = os.environ.get("DOCKER_HOST")
+    if not endpoint:
+        endpoint = subprocess.check_output(
+            [docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            text=True,
+            timeout=10,
+        ).strip()
+    if not endpoint.startswith("unix:///"):
+        raise ValueError("The lab requires a local Docker Unix socket.")
+    return [docker, "--host", endpoint]
+
+
+def docker_command(image: str) -> list[str]:
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise ValueError("Provide the full local sha256 image ID.")
+    return [
+        *docker_local(),
+        "run",
+        "--pull=never",
+        "--rm",
+        "-i",
+        "--network=none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--user=65532:65532",
+        "--memory=512m",
+        "--cpus=1",
+        "--pids-limit=96",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=128m,mode=1777",
+        "--env",
+        f"HARNESS_IMAGE_ID={image}",
+        image,
+    ]
+
+
+@asynccontextmanager
+async def session(image: str, **stdio_options):
+    executable, *args = docker_command(image)
+    params = StdioServerParameters(command=executable, args=args)
+    async with stdio_client(params, **stdio_options) as (read, write):
+        async with ClientSession(read, write, read_timeout_seconds=timedelta(minutes=4)) as client:
+            await client.initialize()
+            yield client
+
+
+def retest(playbook: object, image: str) -> dict:
+    async def verify():
+        async with session(image) as client:
+            result = await client.call_tool("test_playbook", {"playbook": playbook})
+            data = result.structuredContent or {}
+            if (
+                result.isError
+                or data.get("status") != "passed"
+                or data.get("environment_id") != image
+            ):
+                return {"ok": False}
+            return {
+                "ok": True,
+                **{key: data[key] for key in ("run_id", "environment_id", "revision")},
+            }
+
+    return asyncio.run(verify())
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Start the disposable stdio MCP lab.")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--image", help="Full local sha256 ID of the trusted image")
+    source.add_argument("--catalog", help="Path to the operator's trusted environment catalog")
+    args = parser.parse_args()
+    if args.catalog:
+        from harness.profiles import run_catalog
+
+        run_catalog(args.catalog)
+        return
+    command = docker_command(args.image)
+    os.execv(command[0], command)

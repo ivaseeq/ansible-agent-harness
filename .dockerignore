@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!requirements.lock
+!harness
+!harness/*.py
+harness/__pycache__

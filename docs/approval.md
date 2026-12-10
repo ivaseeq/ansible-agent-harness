@@ -1,0 +1,63 @@
+# Record an approval decision in trusted CI
+
+The operator can submit a YAML or JSON file playbook to a trusted CI process for a local retest. CI uses its own stdio MCP client and records a decision in a durable ledger after an independent reviewer signs the request. This command records the decision. Any production change requires a separate authorized executor and independent human approval.
+
+## Operator setup
+
+The trusted process needs the installed `ansible-harness-approval` command, local Docker with a preloaded lab image pinned by its full local ID, and OpenSSH with `/usr/bin/ssh-keygen -Y verify`. The operator controls the configuration file, reviewer public key, target snapshot, and their parent directories. The agent supplies the playbook file. The operator sets up the delivery channel and CI permissions for a deployment.
+
+Use the following configuration as an example. Replace the `image` value with the output of `docker image inspect --format '{{.Id}}' IMAGE_TAG`.
+
+```json
+{
+  "state_dir": "/var/lib/ansible-harness/approvals",
+  "target_snapshot": "/etc/ansible-harness/targets.json",
+  "public_key": "/etc/ansible-harness/reviewer.pub",
+  "image": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "principal": "change-reviewer",
+  "ttl_seconds": 1800
+}
+```
+
+The snapshot lists a group and unique target identifiers from a trusted source, for example `{"group":"demo","hosts":["demo-01","demo-02"]}`. CI records its structure and a SHA-256 hash of its original bytes, then checks both during registration. The lab retest uses its own disposable file target.
+
+Place `state_dir` on a durable local disk. The CI user must own it and restrict it to mode `0700`. Use one ledger for all CI jobs that share the same approval policy. Keep the ledger, clock, and trusted CI code under operator control. Using isolated job disks or rolling the ledger back from an earlier copy breaks the once-only registration guarantee. If the ledger is lost, suspend registration of existing requests and restart with a new trust configuration.
+
+CI accepts up to 2 MiB of YAML or JSON playbook source, including whitespace. This allows for the supported 256 KiB of content even when each byte needs JSON escaping in a compact representation. CI hashes the exact source bytes.
+
+## Retest, review, and register
+
+1. **Retest.** CI reads the supplied playbook once, hashes the original bytes, and passes the playbook to the local MCP client. After a successful retest in the selected image, CI records the revision, run ID, parsed playbook and source digest, target snapshot, image, approver identity and key fingerprint, issue time, and expiration. Set `REQUEST_ID` to the `request_id` returned by the command.
+
+   ```sh
+   ansible-harness-approval --config /etc/ansible-harness/ci.json stage playbook.json
+   ```
+
+2. **Review.** The command produces a statement for the independent reviewer that includes the file contents, target IDs, issue and expiration times in Unix seconds, and the proposed decision. Deliver it through the operator's protected channel and review it in a private interface. Use `reject` in place of `approve` to generate a refusal.
+
+   ```sh
+   umask 077
+   ansible-harness-approval --config /etc/ansible-harness/ci.json review "$REQUEST_ID" approve > decision.json
+   ```
+
+3. **Sign.** The reviewer verifies the exact contents and targets on their own machine and signs the statement bytes in the approval protocol's namespace. The Ed25519 private key stays with the reviewer. OpenSSH creates `decision.json.sig` beside the statement.
+
+   ```sh
+   ssh-keygen -Y sign -f "$REVIEWER_KEY" -n ansible-harness-approval-v1 decision.json
+   ```
+
+4. **Register.** CI receives the statement and detached signature. It compares the statement with the staged request, verifies the signer and signature, and rechecks the original playbook bytes and current operator configuration. The first registration checks that the request has not expired. SQLite serializes the write with `BEGIN IMMEDIATE`. Two concurrent identical submissions produce one registered decision with the same `request_id`, `registered_decision`, and `registered_at` on both receipts. The first returns `delivery: new`. The replay returns `delivery: existing`. A rejection also closes the request.
+
+   ```sh
+   ansible-harness-approval --config /etc/ansible-harness/ci.json register "$REQUEST_ID" playbook.json decision.json decision.json.sig
+   ```
+
+After a failure before commit, a still-valid decision can be submitted again. After commit, an exact replay can return the original receipt even after expiration. Modified statement, signature, or playbook bytes, a different request ID, or changed CI binding values are rejected. The operator can inspect `decision`, `signature`, and `registered_at` in the `requests` table by `id`. Stage a new request for an expired unregistered decision or changed approval material and ask the independent reviewer for a fresh decision.
+
+## Verify the local flow
+
+```sh
+.venv/bin/python -m unittest discover -s tests -p test_approval.py -v
+```
+
+The unit tests use temporary Ed25519 keys, OpenSSH, and a temporary SQLite database. They substitute controlled responses from the lab client. The E2E suite also runs the stdio retest with a pinned local image. Review independence, protected CI permissions, package delivery, and ledger durability depend on the operator's deployment. [CI checks and commands](ci.md)

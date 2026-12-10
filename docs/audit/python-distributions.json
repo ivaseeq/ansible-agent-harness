@@ -1,0 +1,133 @@
+{
+  "format": "Python distribution contents and license inventory",
+  "audit_date_utc": "2026-12-09",
+  "source": {
+    "base_git_commit": "9707edf5e37bdd28e7b70058003f3bc749d79d7a",
+    "snapshot": "Working tree copied into a temporary directory, including non-ignored untracked files. Archive members below identify the actual inputs that were packaged."
+  },
+  "build": {
+    "platform": "macOS arm64",
+    "uv": "0.13.13",
+    "python": "3.13.18",
+    "backend": "setuptools 84.1.0",
+    "method": "Fresh offline build into a temporary directory. uv built the wheel from the new sdist. The hashes identify this audit pair. Previous release rehearsal artifacts have separate provenance.",
+    "commands_after_copying_source": [
+      "uv venv --offline --python 3.13.18 \"$work/venv\"",
+      "UV_DEFAULT_INDEX=https://pypi.org/simple uv pip install --offline --python \"$work/venv/bin/python\" --require-hashes --only-binary=:all: -r \"$work/source/requirements.lock\"",
+      "uv build --offline --python \"$work/venv/bin/python\" --no-build-isolation --out-dir \"$work/dist\" \"$work/source\"",
+      "\"$work/venv/bin/python\" -I \"$work/source/tests/check_distribution.py\" \"$work/dist\""
+    ]
+  },
+  "distribution": {
+    "name": "ansible-agent-harness",
+    "version": "0.1.0",
+    "purl": "pkg:pypi/ansible-agent-harness@0.1.0",
+    "core_metadata_version": "2.4",
+    "license_expression": "GPL-3.0-or-later",
+    "license_file": [
+      "LICENSE"
+    ],
+    "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "requires_python": "<3.14,>=3.12",
+    "declared_requires_dist": [
+      "ansible-core<2.21,>=2.19",
+      "ansible-runner==2.4.3",
+      "mcp==1.30.0",
+      "PyYAML<7,>=6"
+    ],
+    "third_party_components_found_in_either_archive": [],
+    "third_party_notices_found_in_either_archive": []
+  },
+  "artifacts": {
+    "sdist": {
+      "filename": "ansible_agent_harness-0.1.0.tar.gz",
+      "size_bytes": 46534,
+      "sha256": "72fd81c1e54366e8ac3a5247396961ce2e7ce5084eefcaff787428ab6b96279a",
+      "license_member": "ansible_agent_harness-0.1.0/LICENSE",
+      "metadata_member": "ansible_agent_harness-0.1.0/PKG-INFO",
+      "regular_file_count": 27,
+      "directory_count": 4,
+      "bundled_component_count_including_harness": 1,
+      "source_file_count": 19,
+      "generated_metadata_file_count": 8,
+      "file_sha256": {
+        "ansible_agent_harness-0.1.0/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "ansible_agent_harness-0.1.0/PKG-INFO": "2349576c31d931e63381d51612978eed8d307e09c1a52968a16d999ad3e5cfae",
+        "ansible_agent_harness-0.1.0/README.md": "63f862aec8ec7c04c546e85007ff1369d5b98a514247d45b5c1a46c3c1dadcba",
+        "ansible_agent_harness-0.1.0/ansible_agent_harness.egg-info/PKG-INFO": "2349576c31d931e63381d51612978eed8d307e09c1a52968a16d999ad3e5cfae",
+        "ansible_agent_harness-0.1.0/ansible_agent_harness.egg-info/SOURCES.txt": "392814bbaadc2dda9997e38acafef0dd1fc10a9b29f3a5e813c5098c21e37ac7",
+        "ansible_agent_harness-0.1.0/ansible_agent_harness.egg-info/dependency_links.txt": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+        "ansible_agent_harness-0.1.0/ansible_agent_harness.egg-info/entry_points.txt": "dbe8c255bff9276325fefeec601320c0aed5c92779ef585d94e499377af17355",
+        "ansible_agent_harness-0.1.0/ansible_agent_harness.egg-info/requires.txt": "8ca26959f01c782f2221f585ab760c40193b7608301862c5da9f69ab52104ebf",
+        "ansible_agent_harness-0.1.0/ansible_agent_harness.egg-info/top_level.txt": "c7eacb8ccadb7a650ad4eac69aca2d8bbb57d759d785ee07de32526d7a69c93f",
+        "ansible_agent_harness-0.1.0/harness/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ansible_agent_harness-0.1.0/harness/approval.py": "e2320e6532e94e628f3aab8faa0f4877075745970cd1fc335cd0801ead11fc6a",
+        "ansible_agent_harness-0.1.0/harness/client.py": "cea0ae7383594c4b90f9226f531fc2e5ee0e54696b78d42db24aefeab62f0ed1",
+        "ansible_agent_harness-0.1.0/harness/lab.py": "12569195adad26ab1a3b5c2c963977f6e468f8be561e3add6c1e55b0ca517fde",
+        "ansible_agent_harness-0.1.0/harness/playbook.py": "57d99623ea2d1f0f58b193ecce72c3489fe32f0ffd488c2b26f7de0004b017cc",
+        "ansible_agent_harness-0.1.0/harness/profiles.py": "2fcdf91cbb9e9f76f7584b8f1cd959a55c1030f675c3fc28e8c5474808c476a7",
+        "ansible_agent_harness-0.1.0/harness/schema.py": "b791989600eb98836ef989cc4a5d19009b9cc1da50f5c7913a76ff299f034888",
+        "ansible_agent_harness-0.1.0/harness/server.py": "1f0a584ebad7351938d0c12524e5a653e0b494ee2c84a1fa58e3df1b4cfd5420",
+        "ansible_agent_harness-0.1.0/pyproject.toml": "d7d587d185ed5875019526a9c3749f778aa0d49626fe42dd85847a6340ecd7b4",
+        "ansible_agent_harness-0.1.0/setup.cfg": "1c473cbaee8da5fc46e7f0158794af5cea4414c34a3cf3f180c2001f5e38bd3e",
+        "ansible_agent_harness-0.1.0/tests/test_approval.py": "6852584d9459573daab3facae6618ee65ae89e5f85358640ee40da6770a6975b",
+        "ansible_agent_harness-0.1.0/tests/test_ci_stdio.py": "6c2905ab34c07e13b73e65e362b3980080bef1053b537c6c5e1a3751b2f860c6",
+        "ansible_agent_harness-0.1.0/tests/test_discovery.py": "aaa14396b39e09eefe7bd00ff9a422fb6efd9db1d54a2392c130401b3525a9f6",
+        "ansible_agent_harness-0.1.0/tests/test_lab.py": "6d262513fbaf1062e8302a65c45fffc303a071d2bf3506537179d1459728be7e",
+        "ansible_agent_harness-0.1.0/tests/test_profiles.py": "3005b6d6147e39821a11532c7f5267b7868b84dedaddc469447d602b259d8e6c",
+        "ansible_agent_harness-0.1.0/tests/test_schema.py": "82c5ce17cb1f7305e241ccfb62821641cfe878e11e1082db8336e80daff34e6a",
+        "ansible_agent_harness-0.1.0/tests/test_server.py": "74432ef7ea1940b0dde17bf7f59aa95e4fded1e99070af22a6fbcb34ae211f13",
+        "ansible_agent_harness-0.1.0/tests/test_stdio.py": "2a4ae6f982968c8bcf15b7a4cb5ecb326530545b624a19d60dca27aea64398ea"
+      }
+    },
+    "wheel": {
+      "filename": "ansible_agent_harness-0.1.0-py3-none-any.whl",
+      "size_bytes": 35134,
+      "sha256": "7f42350b86e748095e0e206d7763672168fb3abbaf4f73edd25e2f1eafb98a13",
+      "license_member": "ansible_agent_harness-0.1.0.dist-info/licenses/LICENSE",
+      "metadata_member": "ansible_agent_harness-0.1.0.dist-info/METADATA",
+      "regular_file_count": 14,
+      "directory_count": 0,
+      "bundled_component_count_including_harness": 1,
+      "source_file_count": 9,
+      "generated_metadata_file_count": 5,
+      "file_sha256": {
+        "ansible_agent_harness-0.1.0.dist-info/METADATA": "2349576c31d931e63381d51612978eed8d307e09c1a52968a16d999ad3e5cfae",
+        "ansible_agent_harness-0.1.0.dist-info/RECORD": "271c184cd1f104799f625fa9a20df76fccfcda362fffc70932e164bb780ad1ba",
+        "ansible_agent_harness-0.1.0.dist-info/WHEEL": "d7a7dcffd469f39e122dc761683123af4bbae69d1edc5859c6284d81c9c213df",
+        "ansible_agent_harness-0.1.0.dist-info/entry_points.txt": "dbe8c255bff9276325fefeec601320c0aed5c92779ef585d94e499377af17355",
+        "ansible_agent_harness-0.1.0.dist-info/licenses/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "ansible_agent_harness-0.1.0.dist-info/top_level.txt": "c7eacb8ccadb7a650ad4eac69aca2d8bbb57d759d785ee07de32526d7a69c93f",
+        "harness/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "harness/approval.py": "e2320e6532e94e628f3aab8faa0f4877075745970cd1fc335cd0801ead11fc6a",
+        "harness/client.py": "cea0ae7383594c4b90f9226f531fc2e5ee0e54696b78d42db24aefeab62f0ed1",
+        "harness/lab.py": "12569195adad26ab1a3b5c2c963977f6e468f8be561e3add6c1e55b0ca517fde",
+        "harness/playbook.py": "57d99623ea2d1f0f58b193ecce72c3489fe32f0ffd488c2b26f7de0004b017cc",
+        "harness/profiles.py": "2fcdf91cbb9e9f76f7584b8f1cd959a55c1030f675c3fc28e8c5474808c476a7",
+        "harness/schema.py": "b791989600eb98836ef989cc4a5d19009b9cc1da50f5c7913a76ff299f034888",
+        "harness/server.py": "1f0a584ebad7351938d0c12524e5a653e0b494ee2c84a1fa58e3df1b4cfd5420"
+      }
+    }
+  },
+  "verification": [
+    "The project distribution checker passed for both archives. Core Metadata 2.4, PEP 639 license fields, expected UTF-8 license paths, and exact LICENSE bytes were verified.",
+    "Python zipfile and tarfile enumerated all members, checked for duplicate or unsafe paths and non-regular payloads, and hashed every file. The wheel passed the ZIP integrity check.",
+    "All shipped source files matched the captured working-tree inputs byte-for-byte, and all other members were identified as setuptools-generated package metadata. The wheel RECORD covered every wheel file and all required SHA-256 values and lengths matched.",
+    "The two archives have identical package metadata. Each declares four external runtime dependencies through Requires-Dist. None of their packages, license files, or dependency payloads were present.",
+    "A basic scan of every member's bytes matched no private-key envelope, AWS access-key ID, GitHub token, Slack token, or HTTP URL containing a username and password. Filename review found no credential or environment files.",
+    "Offline install of the fresh wheel via uv pip install --offline --no-deps passed. uv pip check --offline checked 43 compatible installed packages.",
+    "importlib.metadata verified the installed Harness version, GPL-3.0-or-later expression, and exact LICENSE bytes outside the checkout."
+  ],
+  "scope_limits": [
+    "The inventory covers the two named Python archives. Resolved dependency graphs, installed environments, Docker images, repository history, and hosted build outputs require separate evidence.",
+    "The sdist built the wheel. The complete lab suite uses the checkout because selected tests depend on examples and the Dockerfile outside the sdist.",
+    "The limited credential-pattern check is supplementary to the separate secret scan and history review.",
+    "Source byte comparison establishes what shipped from this snapshot. Source authorship and third-party rights still require repository provenance review before distribution."
+  ],
+  "standards": [
+    "https://peps.python.org/pep-0639/",
+    "https://packaging.python.org/en/latest/specifications/core-metadata/#requires-dist-multiple-use",
+    "https://packaging.python.org/en/latest/specifications/source-distribution-format/#source-distribution-file-format",
+    "https://packaging.python.org/en/latest/specifications/binary-distribution-format/#the-dist-info-directory"
+  ]
+}

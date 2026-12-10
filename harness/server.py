@@ -1,0 +1,310 @@
+"""MCP interface for literal file tasks on a disposable target."""
+
+import asyncio
+import json
+import logging
+import os
+import platform
+import re
+import subprocess
+import sys
+from collections.abc import Collection
+from importlib.metadata import version
+from pathlib import Path
+from threading import Lock
+
+from mcp import types
+from mcp.server import Server
+from mcp.server.stdio import stdio_server
+from mcp.shared.exceptions import McpError
+
+from harness.lab import run_lab
+from harness.schema import describe_copy, installed_doc, installed_module_index, validate_playbook
+
+HARNESS_VERSION = version("ansible-agent-harness")
+server = Server("ansible-agent-harness", version=HARNESS_VERSION)
+busy = Lock()
+tools = {
+    "environment_info": "Show installed Python, Ansible Core, Runner and collection versions.",
+    "describe_copy": "Show installed ansible.builtin.copy arguments and the lab restrictions.",
+    "describe_module": "Read installed Ansible module documentation by fully qualified name.",
+    "search_modules": "Search installed Ansible modules by name or short description.",
+    "validate_playbook": "Validate literal file tasks and return their SHA-256 revision.",
+    "preview_playbook": "Run Ansible --check --diff on a clean target. include_diff can reveal file contents.",
+    "apply_playbook": "Apply once on a clean local target and verify its state.",
+    "test_playbook": "Test idempotency with preview, apply and repeat on the same disposable target.",
+}
+
+
+@server.list_tools()
+async def list_tools():
+    definitions = []
+    for name, description in tools.items():
+        properties = (
+            {}
+            if name in {"describe_copy", "environment_info"}
+            else {
+                "playbook": {
+                    "oneOf": [{"type": "string"}, {"type": "array", "minItems": 1, "maxItems": 1}],
+                    "description": "Ansible YAML or its JSON representation, with one play for lab and copy tasks.",
+                }
+            }
+        )
+        if name == "describe_module":
+            properties = {
+                "module": {
+                    "type": "string",
+                    "description": "A fully qualified namespace.collection.module name.",
+                }
+            }
+        required = list(properties)
+        if name == "search_modules":
+            properties = {
+                "query": {"type": "string", "maxLength": 120},
+                "collection": {
+                    "type": "string",
+                    "description": "A fully qualified namespace.collection name.",
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+            }
+            required = []
+        if name == "preview_playbook":
+            properties["include_diff"] = {"type": "boolean", "default": False}
+        definitions.append(
+            types.Tool(
+                name=name,
+                description=description,
+                inputSchema={
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                    "additionalProperties": False,
+                },
+                outputSchema={
+                    "type": "object",
+                    "required": ["status", "environment_id"],
+                    "properties": {
+                        "status": {"type": "string"},
+                        "environment_id": {"type": "string"},
+                    },
+                },
+            )
+        )
+    return definitions
+
+
+def environment_info():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "ansible.cli.galaxy",
+            "collection",
+            "list",
+            "--format",
+            "json",
+        ],
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    collections = {}
+    for location in json.loads(result.stdout).values():
+        for name, metadata in location.items():
+            # This private collection ships with ansible-core.
+            if name == "ansible._protomatter":
+                continue
+            if name in collections:
+                raise ValueError("A collection is installed more than once.")
+            collections[name] = metadata["version"]
+    return {
+        "status": "ok",
+        "python": platform.python_version(),
+        "ansible_core": version("ansible-core"),
+        "ansible_runner": version("ansible-runner"),
+        "collections": collections,
+    }
+
+
+def invalid_arguments():
+    return {"status": "invalid", "errors": [{"code": "invalid_tool_arguments", "path": "$"}]}
+
+
+def describe_module(arguments):
+    if set(arguments) != {"module"}:
+        return invalid_arguments()
+    module = arguments["module"]
+    if (
+        isinstance(module, str)
+        and len(module) <= 128
+        and re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+", module)
+    ):
+        try:
+            doc = installed_doc(module)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            return {"status": "error", "errors": [{"code": "module_documentation_unavailable"}]}
+        return {
+            "status": "ok",
+            "module": module,
+            "ansible_core": version("ansible-core"),
+            **{
+                key: doc[key]
+                for key in ("short_description", "description", "options", "attributes")
+                if key in doc
+            },
+        }
+    return {"status": "invalid", "errors": [{"code": "invalid_module_name", "path": "$.module"}]}
+
+
+def search_modules(arguments):
+    query = arguments.get("query", "")
+    collection = arguments.get("collection")
+    limit = arguments.get("limit", 20)
+    if (
+        set(arguments) - {"query", "collection", "limit"}
+        or not isinstance(query, str)
+        or len(query) > 120
+        or type(limit) is not int
+        or not 1 <= limit <= 50
+        or (
+            "collection" in arguments
+            and (
+                not isinstance(collection, str)
+                or len(collection) > 128
+                or not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", collection)
+            )
+        )
+    ):
+        return invalid_arguments()
+    query = query.strip().casefold()
+    index = installed_module_index()
+    names = sorted(index, key=lambda name: (query not in (name, name.rsplit(".", 1)[-1]), name))
+    matches = [
+        {"module": module, "description": description[:240]}
+        for module in names
+        if isinstance(description := index[module], str)
+        and (collection is None or module.startswith(collection + "."))
+        and (query in module.casefold() or query in description.casefold())
+    ]
+    return {"status": "ok", "modules": matches[:limit], "truncated": len(matches) > limit}
+
+
+def dispatch(name, arguments):
+    if name == "describe_module":
+        return describe_module(arguments)
+    if name == "search_modules":
+        return search_modules(arguments)
+    keys = set(arguments)
+    if name == "preview_playbook" and type(arguments.get("include_diff", False)) is bool:
+        keys.discard("include_diff")
+    if name not in tools or keys != (
+        set() if name in {"describe_copy", "environment_info"} else {"playbook"}
+    ):
+        return invalid_arguments()
+    if name == "environment_info":
+        return environment_info()
+    if name == "describe_copy":
+        return describe_copy()
+    checked = validate_playbook(arguments["playbook"])
+    if checked["status"] != "valid":
+        return checked
+    files = checked.pop("files")
+    if name == "validate_playbook":
+        return checked
+    native_content = isinstance(arguments["playbook"], str)
+    if name == "preview_playbook":
+        return {
+            **run_lab(
+                files,
+                ("check",),
+                include_diff=arguments.get("include_diff", False),
+                native_content=native_content,
+            ),
+            "revision": checked["revision"],
+        }
+    if name == "apply_playbook":
+        return {
+            **run_lab(files, ("apply",), native_content=native_content),
+            "revision": checked["revision"],
+        }
+    if name == "test_playbook":
+        return {**run_lab(files, native_content=native_content), "revision": checked["revision"]}
+    return invalid_arguments()
+
+
+def dispatch_one(name, arguments):
+    # Cancelling the MCP request does not stop Runner in the worker thread.
+    if not busy.acquire(blocking=False):
+        return {"status": "error", "errors": [{"code": "lab_busy"}]}
+    try:
+        return dispatch(name, arguments)
+    except Exception:
+        return {"status": "error", "errors": [{"code": "internal_error"}]}
+    finally:
+        busy.release()
+
+
+@server.call_tool(validate_input=False)
+async def call_tool(name, arguments):
+    data = await asyncio.to_thread(dispatch_one, name, arguments)
+    data["environment_id"] = os.environ["HARNESS_IMAGE_ID"]
+    return types.CallToolResult(
+        isError=data["status"] not in {"ok", "valid", "passed"},
+        structuredContent=data,
+        content=[types.TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
+    )
+
+
+def reject_unknown_tools(mcp_server: Server, registered_names: Collection[str]) -> None:
+    sdk_handler = mcp_server.request_handlers[types.CallToolRequest]
+
+    async def handle_request(request: types.CallToolRequest) -> types.ServerResult:
+        # The SDK tool handler converts exceptions to tool results. Raise at the protocol boundary.
+        if request.params.name not in registered_names:
+            raise McpError(types.ErrorData(code=types.INVALID_PARAMS, message="Unknown tool"))
+        return await sdk_handler(request)
+
+    mcp_server.request_handlers[types.CallToolRequest] = handle_request
+
+
+reject_unknown_tools(server, tools.keys())
+
+
+def require_lab():
+    message = "Start the server with ansible-harness-stdio and a local image ID."
+    if sys.platform != "linux" or not Path("/.dockerenv").is_file() or os.getuid() != 65532:
+        raise SystemExit(message)
+    if not re.fullmatch("sha256:[0-9a-f]{64}", os.environ.get("HARNESS_IMAGE_ID", "")):
+        raise SystemExit(message)
+    process = dict(
+        line.split(":", 1)
+        for line in Path("/proc/self/status").read_text().splitlines()
+        if ":" in line
+    )
+    if (
+        int(process["CapEff"].strip(), 16)
+        or process["NoNewPrivs"].strip() != "1"
+        or not os.statvfs("/").f_flag & os.ST_RDONLY
+        or {p.name for p in Path("/sys/class/net").iterdir()} != {"lo"}
+    ):
+        raise SystemExit(message)
+
+
+async def serve():
+    async with stdio_server() as (read, write):
+        await server.run(read, write, server.create_initialization_options())
+
+
+def main():
+    require_lab()
+    Path(os.environ["HOME"]).mkdir(mode=0o700, exist_ok=True)
+    # The SDK can include raw inputs in protocol error logs.
+    protect_stdio_logs()
+    asyncio.run(serve())
+
+
+def protect_stdio_logs():
+    sdk_log = logging.getLogger("mcp")
+    sdk_log.addHandler(logging.NullHandler())
+    sdk_log.propagate = False

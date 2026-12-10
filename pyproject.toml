@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools==84.1.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ansible-agent-harness"
+version = "0.1.0"
+description = "Disposable Ansible lab for file configuration tasks over MCP"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.14"
+dependencies = ["ansible-core>=2.19,<2.21", "ansible-runner==2.4.3", "mcp==1.30.0", "PyYAML>=6,<7"]
+
+[dependency-groups]
+build = ["setuptools==84.1.0", "wheel"]
+
+[project.scripts]
+ansible-harness = "harness.server:main"
+ansible-harness-stdio = "harness.client:main"
+ansible-harness-approval = "harness.approval:main"
+
+[tool.setuptools]
+packages = ["harness"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

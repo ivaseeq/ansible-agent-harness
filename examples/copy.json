@@ -1,0 +1,15 @@
+[
+  {
+    "hosts": "lab",
+    "gather_facts": false,
+    "tasks": [
+      {
+        "ansible.builtin.copy": {
+          "dest": "message.txt",
+          "content": "owner=\"ops\" price=$5 path=C:\\staging\n",
+          "mode": "0640"
+        }
+      }
+    ]
+  }
+]

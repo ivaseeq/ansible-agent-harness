@@ -1,0 +1,187 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: Optional X.Y.Z version from pyproject.toml to build a release candidate
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and test (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '3.12.16'
+            full_suite: false
+          - python: '3.13.18'
+            full_suite: true
+    env:
+      DOCKER_HOST: unix:///var/run/docker.sock
+      UV_DEFAULT_INDEX: https://pypi.org/simple
+      UV_PYTHON: ${{ matrix.python }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate release candidate version
+        if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && inputs.release_version != '' }}
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          requested = os.environ["RELEASE_VERSION"]
+          version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", requested):
+              raise SystemExit("Release candidate version must use X.Y.Z with no v prefix.")
+          if requested != version:
+              raise SystemExit("Release candidate version must match [project].version in pyproject.toml.")
+          PY
+
+      - name: Scan the Git index snapshot for secrets
+        if: matrix.full_suite
+        shell: bash
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          archive="$work/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            --output "$archive" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$work" gitleaks
+
+          mkdir "$work/source"
+          git checkout-index --all --prefix="$work/source/"
+          printf '[extend]\nuseDefault = true\n' > "$work/gitleaks.toml"
+          scan_exit=0
+          "$work/gitleaks" dir --config "$work/gitleaks.toml" --gitleaks-ignore-path "$work" \
+            --ignore-gitleaks-allow --redact=100 --exit-code 23 --no-banner "$work/source" \
+            >/dev/null 2>&1 || scan_exit=$?
+          case "$scan_exit" in
+            0) echo 'Gitleaks found no secrets in the Git index snapshot.' ;;
+            23) echo '::error::Gitleaks detected potential secrets in the Git index snapshot.' ;;
+            *) echo '::error::Gitleaks did not complete.' ;;
+          esac
+          exit "$scan_exit"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.13'
+          checksum: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
+          require-checksums: true
+          enable-cache: false
+
+      - name: Check Python formatting and lint
+        if: matrix.full_suite
+        shell: bash
+        run: |
+          uvx --no-build ruff@0.17.6 format --check harness tests
+          uvx --no-build ruff@0.17.6 check --output-format github harness tests
+
+      - name: Build source distribution and install its wheel
+        shell: bash
+        run: |
+          venv="$RUNNER_TEMP/harness-venv"
+          dist="$RUNNER_TEMP/harness-dist"
+          uv venv "$venv"
+          uv pip install --python "$venv/bin/python" --require-hashes --only-binary=:all: -r requirements.lock
+          uv build --offline --python "$venv/bin/python" --no-build-isolation --out-dir "$dist"
+          "$venv/bin/python" -I tests/check_distribution.py "$dist"
+          uv pip install --offline --python "$venv/bin/python" --no-deps "$dist"/*.whl
+          uv pip check --python "$venv/bin/python"
+
+      - name: Build the current lab image
+        shell: bash
+        run: |
+          tag=ansible-agent-harness:ci
+          docker build --target current --tag "$tag" .
+          image=$(docker image inspect --format '{{.Id}}' "$tag")
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$(docker image inspect --format '{{.Config.User}}' "$image")" == '65532:65532' ]]
+          echo "HARNESS_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Run installed-wheel stdio checks
+        shell: bash
+        env:
+          FULL_SUITE: ${{ matrix.full_suite && 'true' || 'false' }}
+          HARNESS_TEST_PROFILES: ${{ matrix.full_suite && '1' || '' }}
+        run: |
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/harness-venv/bin/python" -I - "$GITHUB_WORKSPACE/tests" <<'PY'
+          import os
+          import sys
+          import unittest
+
+          loader = unittest.TestLoader()
+          if os.environ["FULL_SUITE"] == "true":
+              suite = loader.discover(sys.argv[1])
+          else:
+              loader.testNamePatterns = ["*.test_installed_launcher_initializes_and_lists_tools"]
+              suite = loader.discover(sys.argv[1], pattern="test_stdio.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if result.testsRun == 0 or result.skipped or not result.wasSuccessful():
+              sys.exit(1)
+          PY
+
+      - name: Audit locked Python dependencies against PyPI advisories
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/pip-audit-$UV_PYTHON.json"
+          audit_exit=0
+          uvx --python "$UV_PYTHON" --no-build pip-audit@2.10.1 --strict \
+            --require-hashes --disable-pip --progress-spinner off --format json \
+            -r requirements.lock --output "$report" || audit_exit=$?
+          if ! jq -e '(.dependencies | length > 0) and all(.dependencies[]; (.vulns | type == "array"))' \
+            "$report" >/dev/null 2>&1; then
+            echo "::error::Dependency audit did not complete for Python $UV_PYTHON."
+            exit 1
+          elif jq -e 'any(.dependencies[]; .vulns | length > 0)' "$report" >/dev/null; then
+            echo "::error::Known dependency vulnerabilities for Python $UV_PYTHON."
+            jq -r '[.dependencies[] | "\(.name)==\(.version)" as $package | .vulns[] | "\($package) \(.id)"] | unique[]' "$report"
+            exit 1
+          elif [[ "$audit_exit" != 0 ]]; then
+            echo "::error::Dependency audit exited unexpectedly for Python $UV_PYTHON."
+            exit 1
+          fi
+          jq -r --arg python "$UV_PYTHON" '"Python \($python): audited \(.dependencies | length) packages with no known vulnerabilities."' "$report"
+
+      - name: Prepare local release candidate
+        if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && inputs.release_version != '' }}
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          current="ansible-agent-harness:$RELEASE_VERSION-current"
+          compat="ansible-agent-harness:$RELEASE_VERSION-compat"
+          docker tag "$HARNESS_TEST_IMAGE" "$current"
+          docker build --target compat --tag "$compat" .
+          [[ "$(docker image inspect --format '{{.Config.User}}' "$compat")" == '65532:65532' ]]
+
+          printf 'Release candidate %s prepared locally. Check that both Python jobs passed.\n' "$RELEASE_VERSION"
+          for image in "$current" "$compat"; do
+            image_id=$(docker image inspect --format '{{.Id}}' "$image")
+            printf '%s %s\n' "$image" "$image_id"
+          done
+          cd "$RUNNER_TEMP/harness-dist"
+          sha256sum -- ./*.whl ./*.tar.gz

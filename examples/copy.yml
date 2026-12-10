@@ -1,0 +1,11 @@
+---
+- name: Test file creation
+  hosts: lab
+  gather_facts: false
+  tasks:
+    - name: Write the sample file
+      ansible.builtin.copy:
+        dest: message.txt
+        content: |
+          owner="ops" price=$5 path=C:\staging
+        mode: "0640"
