@@ -13,7 +13,7 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from .client import docker_local, session
+from .client import docker_command, docker_local, session
 from .fingerprint import source_fingerprint, verify_source
 from .server import (
     HARNESS_VERSION,
@@ -40,23 +40,27 @@ def load_catalog(path):
             not PROFILE_ID.fullmatch(name)
             or not isinstance(profile, dict)
             or set(profile)
-            != {
-                "context",
-                "target",
-                *VERSION_FIELDS,
-            }
+            not in ({"context", "target", *VERSION_FIELDS}, {"image", *VERSION_FIELDS})
         ):
             raise ValueError("Invalid environment catalog entry.")
-        if not all(isinstance(profile[key], str) for key in ("context", *VERSION_FIELDS[:-1])):
-            raise ValueError("The build context and exact versions must be strings.")
-        if not isinstance(profile["target"], str) or not PROFILE_ID.fullmatch(profile["target"]):
-            raise ValueError("Specify a valid Dockerfile build stage.")
+        if not all(isinstance(profile[key], str) for key in VERSION_FIELDS[:-1]):
+            raise ValueError("Specify exact runtime versions.")
+        if "image" in profile:
+            if not isinstance(profile["image"], str) or not IMAGE_ID.fullmatch(profile["image"]):
+                raise ValueError("Pin the local catalog image by its full sha256 ID.")
+        else:
+            if (
+                not isinstance(profile["context"], str)
+                or not isinstance(profile["target"], str)
+                or not PROFILE_ID.fullmatch(profile["target"])
+            ):
+                raise ValueError("Specify a valid build context and Dockerfile stage.")
+            profile["context"] = (path.parent / profile["context"]).resolve()
         collections = profile["collections"]
         if not isinstance(collections, dict) or not all(
             isinstance(v, str) for v in collections.values()
         ):
             raise ValueError("Provide a mapping from collection names to exact versions.")
-        profile["context"] = (path.parent / profile["context"]).resolve()
     return profiles
 
 
@@ -190,7 +194,23 @@ def error(code):
     )
 
 
-def serve_catalog(profiles):
+def with_openssh(image):
+    base = "ansible-harness-base:" + image.removeprefix("sha256:")
+    subprocess.run(
+        [*docker_local(), "tag", image, base], check=True, capture_output=True, timeout=15
+    )
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "Dockerfile").write_text(
+            f"FROM {base} AS transport\nUSER root\n"
+            "RUN (command -v ssh || (apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*)) "
+            "&& (getent passwd 65532 || echo 'harness:x:65532:65532:Harness:/tmp/home:/bin/sh' >> /etc/passwd)\n"
+            "USER 65532:65532\n"
+        )
+        return build_image(root, "transport")
+
+
+def serve_catalog(profiles, targets=None):
     server = Server("ansible-agent-harness-catalog", version=HARNESS_VERSION)
     prepared = {}
     builds = {}
@@ -246,10 +266,16 @@ def serve_catalog(profiles):
                 ],
             }
             definitions.append(tool)
+        if targets:
+            definitions.extend(targets.tools())
         return definitions
 
     async def prepare(profile, base, additions, request):
-        entry = profiles[base] if base else next(iter(profiles.values()))
+        entry = (
+            profiles[base] if base else next((p for p in profiles.values() if "context" in p), None)
+        )
+        if entry is None:
+            return error("environment_build_context_required")
         expected = {key: entry[key] for key in VERSION_FIELDS}
         if base is None:
             expected.update(request)
@@ -260,10 +286,22 @@ def serve_catalog(profiles):
                 image = await asyncio.to_thread(
                     build_runtime, entry["context"], request["python"], request["ansible_core"]
                 )
+            elif "image" in entry:
+                image = entry["image"]
             else:
                 image = await asyncio.to_thread(build_image, entry["context"], entry["target"])
             if additions:
                 image = await asyncio.to_thread(install_collections, image, additions)
+            if targets and "image" not in entry:
+                image = await asyncio.to_thread(with_openssh, image)
+            elif targets:
+                cmd = docker_command(image)
+                cmd[-1:-1] = ["--entrypoint", "ssh"]
+                probe = await asyncio.to_thread(
+                    subprocess.run, [*cmd, "-V"], capture_output=True, timeout=30
+                )
+                if probe.returncode:
+                    return error("pinned_ssh_environment_unavailable")
         except subprocess.TimeoutExpired:
             return error("environment_build_timeout")
         except subprocess.CalledProcessError as exc:
@@ -306,6 +344,8 @@ def serve_catalog(profiles):
 
     @server.call_tool(validate_input=False)
     async def call_tool(name, arguments):
+        if targets and name in targets.names:
+            return await targets.call(name, arguments, prepared)
         if name == "list_environments":
             if arguments:
                 return error("invalid_tool_arguments")
@@ -357,7 +397,13 @@ def serve_catalog(profiles):
         except Exception:
             return error("environment_unavailable")
 
-    reject_unknown_tools(server, worker_tools.keys() | catalog_tools.keys() | {PROJECT_TOOL})
+    reject_unknown_tools(
+        server,
+        worker_tools.keys()
+        | catalog_tools.keys()
+        | {PROJECT_TOOL}
+        | (targets.names if targets else set()),
+    )
 
     async def run():
         async with stdio_server() as (read, write):
@@ -366,6 +412,6 @@ def serve_catalog(profiles):
     return run()
 
 
-def run_catalog(filename):
+def run_catalog(filename, targets=None):
     protect_stdio_logs()
-    asyncio.run(serve_catalog(load_catalog(filename)))
+    asyncio.run(serve_catalog(load_catalog(filename), targets))

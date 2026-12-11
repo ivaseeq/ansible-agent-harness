@@ -11,6 +11,10 @@ The catalog prepares the requested Python, Ansible Core and collection
 versions, then runs the project in a disposable container. The fixed-image
 launcher also supports the original typed file-task tools.
 
+## Run the selected environment on your inventory
+
+Enable `--targets` on the catalog launcher to run the exact prepared Python, Core and collection versions on an SSH group. Preview returns an execution ID that applies the same image and project revision. Start with an empty targets file (`{}`) to use discovery before registering hosts. [Inventory setup and example calls](docs/catalog-inventory.md)
+
 ## Installation
 
 Install the launcher in the Python environment you use for Ansible. The

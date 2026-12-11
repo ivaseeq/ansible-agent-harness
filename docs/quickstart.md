@@ -41,6 +41,10 @@ to managed resources and a writable temporary directory for Ansible. Tasks
 can override check mode. With no separate inventory, preview uses the normal
 operator inventory and permissions.
 
+## Run the selected environment on your inventory
+
+Enable `--targets` on the catalog launcher to run the exact prepared Python, Core and collection versions on an SSH group. Preview returns an execution ID that applies the same image and project revision. Start with an empty targets file (`{}`) to use discovery before registering hosts. [Inventory setup and example calls](catalog-inventory.md)
+
 ## Connect with a fixed image
 
 ```sh

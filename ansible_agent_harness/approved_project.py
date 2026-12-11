@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
-from .approval import IMAGE, ApprovalError, canonical, operator_file, strict_json
+from .approval import IMAGE, ApprovalError, operator_file, strict_json
 from .client import docker_command, docker_local
 from .fingerprint import source_fingerprint
 from .operator import COUNTERS, run_native
@@ -28,6 +28,23 @@ def host_variables(raw):
     ):
         raise ApprovalError("Invalid protected inventory alias.")
     return group, hosts
+
+
+def read_identity(key):
+    if not key.is_absolute() or key.lstat().st_mode & 0o077:
+        raise ApprovalError("Use an absolute path to a private SSH identity.")
+    private = operator_file(key)
+    with NamedTemporaryFile() as snapshot:
+        snapshot.write(private)
+        snapshot.flush()
+        public = subprocess.run(
+            ["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", snapshot.name],
+            check=True,
+            capture_output=True,
+            timeout=5,
+        ).stdout.split()[:2]
+    identity = tuple(public)
+    return private, identity
 
 
 def load_runtime(config):
@@ -55,19 +72,7 @@ def load_runtime(config):
         _, hosts = host_variables(inputs[field])
         for host, variables in hosts.items():
             key = Path(variables["ansible_ssh_private_key_file"])
-            if not key.is_absolute() or key.lstat().st_mode & 0o077:
-                raise ApprovalError("Use an absolute path to a private SSH identity.")
-            private = operator_file(key)
-            with NamedTemporaryFile() as snapshot:
-                snapshot.write(private)
-                snapshot.flush()
-                public = subprocess.run(
-                    ["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", snapshot.name],
-                    check=True,
-                    capture_output=True,
-                    timeout=5,
-                ).stdout.split()[:2]
-            identity = tuple(public)
+            private, identity = read_identity(key)
             if identity in identities:
                 raise ApprovalError(
                     "Use distinct SSH identities for each protected host and access level."
@@ -134,27 +139,48 @@ def review_targets(policy, names):
     return result
 
 
-def run_snapshot(policy, project, *, preview):
+def run_snapshot(
+    policy, project, *, preview, native_limit=False, require_all=True, execution_hosts=None
+):
     inputs = policy.inventories
     field = "check_inventory" if preview else "inventory"
     group, hosts = host_variables(inputs[field])
     if not set(project["hosts"]) <= hosts.keys():
         raise ApprovalError("The selected hosts must exist in both inventories.")
     selected = {h: dict(hosts[h]) for h in project["hosts"]}
+    permitted = set(selected) if execution_hosts is None else set(execution_hosts)
+    if not permitted or not permitted <= selected.keys():
+        raise ApprovalError("Invalid preview host set.")
     keys = {}
-    for i, (host, variables) in enumerate(selected.items()):
-        name = f"key-{i}"
-        keys[name] = inputs[field + "/" + host].decode()
+    for host, variables in selected.items():
+        name = "unavailable"
+        if host in permitted:
+            name = f"key-{len(keys)}"
+            keys[name] = inputs[field + "/" + host].decode()
         variables.update(
             ansible_ssh_private_key_file="/tmp/credentials/" + name,
+            ansible_host_key_checking=True,
+            ansible_ssh_host_key_checking=True,
             ansible_ssh_common_args=f"-o HostKeyAlias={host} -o UserKnownHostsFile=/tmp/credentials/known_hosts "
             "-o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes",
         )
+    inventory = {group: {"hosts": selected}}
+    if "groups" in inputs:
+        inventory = {
+            name: {
+                "hosts": {h: {} for h in details["hosts"] if h in selected},
+                "children": {g: {} for g in details["children"]},
+                "vars": details["vars"],
+            }
+            for name, details in strict_json(inputs["groups"]).items()
+        }
+        inventory.setdefault("all", {})["hosts"] = selected
     payload = {
         "project": project,
         "keys": keys,
         "known_hosts": inputs["known_hosts"].decode(),
-        "inventory": {group: {"hosts": selected}},
+        "inventory": inventory,
+        "native_limit": native_limit,
         "preview": preview,
         "source": source_fingerprint(),
     }
@@ -170,7 +196,7 @@ def run_snapshot(policy, project, *, preview):
         )
         try:
             async with asyncio.timeout(240):
-                process.stdin.write(canonical(payload))
+                process.stdin.write(json.dumps(payload).encode())
                 await process.stdin.drain()
                 process.stdin.close()
                 output = bytearray()
@@ -188,7 +214,7 @@ def run_snapshot(policy, project, *, preview):
 
     report = asyncio.run(collect())
     raw = report["hosts"]
-    if not isinstance(raw, dict) or set(raw) - selected.keys():
+    if not isinstance(raw, dict) or set(raw) - permitted:
         raise ApprovalError("Unexpected SSH host in the worker recap.")
     for counters in raw.values():
         if set(counters) != set(COUNTERS) or not all(
@@ -197,7 +223,8 @@ def run_snapshot(policy, project, *, preview):
             raise ApprovalError("Invalid SSH recap.")
     passed = (
         report["status"] == "passed"
-        and raw.keys() == selected.keys()
+        and bool(raw)
+        and (not require_all or raw.keys() == permitted)
         and all(not (c["failures"] or c["dark"]) for c in raw.values())
     )
     return {"status": "passed" if passed else "failed", "hosts": raw}
@@ -207,6 +234,8 @@ def worker():
     data = json.load(sys.stdin)
     if data["source"] != source_fingerprint():
         raise ValueError("Stale SSH worker")
+    # Runner otherwise injects False before the native SSH plugin builds its argv.
+    os.environ["ANSIBLE_HOST_KEY_CHECKING"] = "True"
     os.umask(0o077)
     Path("/tmp/home").mkdir(exist_ok=True)
     credentials = Path("/tmp/credentials")
@@ -222,9 +251,11 @@ def worker():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(value.encode())
         inventory = Path(tmp) / "inventory.json"
-        inventory.write_bytes(canonical(data["inventory"]))
+        inventory.write_text(json.dumps(data["inventory"]))
         args = ["--check", "--diff"] if data["preview"] else []
-        args += [*project["args"], "--limit", ",".join(project["hosts"])]
+        args += project["args"]
+        if not data.get("native_limit"):
+            args += ["--limit", ",".join(project["hosts"])]
         result = run_native(root, inventory, project["entrypoint"], args, cancel=lambda: False)
         print(json.dumps({"status": result["status"], "hosts": result["hosts"]}))
 

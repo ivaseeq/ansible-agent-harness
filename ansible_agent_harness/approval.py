@@ -97,19 +97,17 @@ class Policy:
     inventories: dict | None = None
 
     @classmethod
-    def load(cls, config_path):
+    def load(cls, config_path, *, environment_id=None, request_id=None):
         cfg = strict_json(operator_file(config_path))
         fields = {"state_dir", "target_snapshot", "public_key", "image", "principal", "ttl_seconds"}
         if not isinstance(cfg, dict) or set(cfg) not in (fields, fields - {"image"} | {"operator"}):
             raise ApprovalError("Invalid CI configuration schema.")
         inventories = None
         if "operator" in cfg:
-            from .approved_project import load_runtime
-
-            image, inventories = load_runtime(cfg["operator"])
+            image = cfg["operator"]["image"]
         else:
             image = cfg["image"]
-        if inventories is None and (not isinstance(image, str) or not IMAGE.fullmatch(image)):
+        if "operator" not in cfg and (not isinstance(image, str) or not IMAGE.fullmatch(image)):
             raise ApprovalError("Provide a local sha256 image ID.")
         if (
             not identifier(cfg["principal"])
@@ -127,6 +125,26 @@ class Policy:
             raise ApprovalError(
                 "The CI process must own the state directory and restrict it to mode 0700."
             )
+        if "operator" in cfg:
+            from .approved_project import load_runtime
+
+            if image == "prepared":
+                if environment_id is None and request_id:
+                    if (state / LEDGER).is_symlink():
+                        raise ApprovalError("Invalid ledger path.")
+                    with closing(sqlite3.connect(state / LEDGER)) as db:
+                        db.row_factory = sqlite3.Row
+                        environment_id = strict_json(lookup(db, request_id)["manifest"])[
+                            "environment_id"
+                        ]
+                image = environment_id
+            if (
+                not isinstance(image, str)
+                or not IMAGE.fullmatch(image)
+                or (environment_id and environment_id != image)
+            ):
+                raise ApprovalError("The prepared environment differs from the approval policy.")
+            image, inventories = load_runtime({**cfg["operator"], "image": image})
         raw_snapshot = operator_file(snapshot)
         targets = strict_json(raw_snapshot)
         if (
@@ -329,7 +347,7 @@ def verify(policy, statement, signature):
 
 
 def register(config_path, request_id, playbook_path, statement_path, signature_path):
-    policy = Policy.load(config_path)
+    policy = Policy.load(config_path, request_id=request_id)
     # Read the signed material once so verification and registration use the same bytes.
     statement = read_file(statement_path, 16 * MAX_INPUT)
     signature = read_file(signature_path, 8192)
@@ -350,9 +368,11 @@ def register(config_path, request_id, playbook_path, statement_path, signature_p
         verify(policy, statement, signature)
         db.execute("BEGIN IMMEDIATE")
         row = lookup(db, request_id)
-        current = Policy.load(config_path)
+        current = Policy.load(config_path, request_id=request_id)
         if current.state != policy.state or manifest["package_sha256"] != digest(
             read_file(playbook_path, MAX_PLAYBOOK_BYTES)
+            if playbook_path
+            else canonical(manifest["project"])
         ):
             raise ApprovalError("The decision ledger or request bytes changed.")
         validate_binding(manifest, current)
@@ -380,7 +400,7 @@ def register(config_path, request_id, playbook_path, statement_path, signature_p
 def execute_registered(config_path, request_id):
     from .approved_project import run_snapshot
 
-    policy = Policy.load(config_path)
+    policy = Policy.load(config_path, request_id=request_id)
     if policy.inventories is None:
         raise ApprovalError("Execution requires an operator SSH inventory.")
     with closing(connect(policy)) as db:
@@ -406,7 +426,13 @@ def execute_registered(config_path, request_id):
         db.execute("INSERT INTO executions(id) VALUES (?)", (request_id,))
         db.commit()
         # A crash anywhere after this durable claim can never automatically replay a write.
-        report = run_snapshot(policy, manifest["project"], preview=False)
+        report = run_snapshot(
+            policy,
+            manifest["project"],
+            preview=False,
+            native_limit=manifest.get("native_limit", False),
+            execution_hosts=manifest.get("execution_hosts"),
+        )
         receipt = {"request_id": request_id, "revision": manifest["revision"], **report}
         db.execute("UPDATE executions SET receipt=? WHERE id=?", (canonical(receipt), request_id))
     return {**receipt, "delivery": "new"}
@@ -424,7 +450,7 @@ def main():
     review_cmd.add_argument("decision", choices=("approve", "reject"))
     register_cmd = commands.add_parser("register")
     register_cmd.add_argument("request_id")
-    register_cmd.add_argument("playbook", type=Path)
+    register_cmd.add_argument("playbook", type=Path, nargs="?")
     register_cmd.add_argument("statement", type=Path)
     register_cmd.add_argument("signature", type=Path)
     args = parser.parse_args()
@@ -436,7 +462,7 @@ def main():
                 args.config, args.request_id, args.playbook, args.statement, args.signature
             )
         else:
-            policy = Policy.load(args.config)
+            policy = Policy.load(args.config, request_id=getattr(args, "request_id", None))
             if args.action == "review":
                 sys.stdout.buffer.write(review(policy, args.request_id, args.decision))
                 return 0
