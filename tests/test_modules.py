@@ -2,6 +2,8 @@
 
 import json
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from ansible_agent_harness.schema import validate_playbook
 from ansible_agent_harness.server import describe_module, environment_info
@@ -147,7 +149,11 @@ class ExecutableInLabTest(unittest.TestCase):
         self.assertFalse(result["executable_in_lab"])
 
     def test_environment_info_lists_executable_modules(self):
-        info = environment_info()
+        with (
+            TemporaryDirectory() as collections,
+            patch.dict("os.environ", ANSIBLE_COLLECTIONS_PATH=collections),
+        ):
+            info = environment_info()
         self.assertIn("executable_modules", info)
         for mod in (
             "ansible.builtin.copy",
