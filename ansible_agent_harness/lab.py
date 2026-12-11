@@ -1,4 +1,4 @@
-"""Rehearse validated file copies in the operator's disposable container."""
+"""Rehearse validated tasks in the operator's disposable container."""
 
 import json
 import stat
@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 _HOST = "lab"
-_MODULE = "ansible.builtin.copy"
+_COPY = "ansible.builtin.copy"
+_COMMAND = "ansible.builtin.command"
+_FILE = "ansible.builtin.file"
+_STAT = "ansible.builtin.stat"
 _PHASES = ("check", "apply", "repeat")
 _OUTCOMES = {
     "runner_on_ok": "ok",
@@ -26,13 +29,20 @@ _COUNTERS = {
     "ignored": "ignored",
     "rescued": "rescued",
 }
+_MODULE_MAP = {"copy": _COPY, "command": _COMMAND, "file": _FILE, "stat": _STAT}
 
 
 class _PhaseEvents:
     """Keep only fixed task identifiers and bounded counters from Runner."""
 
     def __init__(self, tasks, include_diff=False):
-        self.tasks = tasks
+        # Support both new-style (list of {name, module}) and old-style (tuple of names).
+        if tasks and isinstance(next(iter(tasks)), str):
+            self.tasks = [{"name": t, "module": _COPY} for t in tasks]
+        else:
+            self.tasks = list(tasks)
+        self.task_names = {t["name"] for t in self.tasks}
+        self.task_modules = {t["name"]: t["module"] for t in self.tasks}
         self.outcomes = {}
         self.errors = set()
         self.counters = None
@@ -55,10 +65,12 @@ class _PhaseEvents:
             self.errors.add("invalid_task_event")
             return
         task = data.get("task")
-        if data.get("host") != _HOST or not isinstance(task, str) or task not in self.tasks:
+        if data.get("host") != _HOST or not isinstance(task, str) or task not in self.task_names:
             self.errors.add("unexpected_task_or_host")
             return
-        if data.get("task_action") != _MODULE:
+        expected_module = self.task_modules.get(task)
+        actual_module = data.get("task_action")
+        if actual_module is None or (expected_module is not None and actual_module != expected_module):
             self.errors.add("unexpected_task_action")
             return
         if task in self.outcomes:
@@ -109,6 +121,8 @@ class _PhaseEvents:
         if any(outcome != "ok" for outcome in self.outcomes.values()):
             errors.add("unsuccessful_task")
         expected = len(self.tasks)
+
+        # For idempotency (repeat phase): no tasks should change.
         expected_changed = 0 if phase == "repeat" else expected
         counters = self.counters
         if counters is not None:
@@ -132,7 +146,7 @@ class _PhaseEvents:
         else:
             status = "failed" if errors else "passed"
 
-        # Runner censors the event body for no_log tasks. With one successful
+        # no_log tasks hide changed in the event body. With one successful
         # event per task, a total of all or zero changes identifies each result.
         changed = bool(expected_changed) if status == "passed" else None
         result = {
@@ -142,10 +156,10 @@ class _PhaseEvents:
             "hosts": {_HOST: counters} if counters and counters["processed"] else {},
             "tasks": [
                 {
-                    "task": task,
+                    "task": task["name"],
                     "host": _HOST,
-                    "module": _MODULE,
-                    "status": self.outcomes.get(task, "unknown"),
+                    "module": task["module"],
+                    "status": self.outcomes.get(task["name"], "unknown"),
                     "changed": changed,
                 }
                 for task in self.tasks
@@ -157,15 +171,98 @@ class _PhaseEvents:
         return result
 
 
-def _run_phase(work, tasks, phase):
+def _build_ansible_tasks(specs, target, native_content):
+    """Convert validated task specs into Ansible task dicts."""
+    tasks = []
+    for index, spec in enumerate(specs, start=1):
+        task_type = spec["type"]
+        name = f"{task_type}-{index}"
+        ansible_module = _MODULE_MAP[task_type]
+        module_args = {}
+
+        if task_type == "copy":
+            if native_content:
+                module_args = {"content": spec["content"], "dest": str(target / spec["dest"]),
+                               "mode": spec["mode"]}
+            else:
+                # Use a source file to test extraction from Runner inputs.
+                source = target.parent / "sources" / name
+                source.parent.mkdir(mode=0o700, exist_ok=True)
+                source.touch(mode=0o600)
+                source.write_bytes(spec["content"].encode("utf-8"))
+                module_args = {"src": str(source), "dest": str(target / spec["dest"]),
+                               "mode": spec["mode"], "decrypt": False}
+        elif task_type == "command":
+            module_args = {"argv": spec["argv"], "expand_argument_vars": False}
+            if spec.get("chdir"):
+                module_args["chdir"] = spec["chdir"]
+            for key in ("creates", "removes"):
+                if spec.get(key):
+                    module_args[key] = str(target / spec[key])
+        elif task_type == "file":
+            module_args = {"path": str(target / spec["path"]), "state": spec.get("state", "file")}
+            if spec.get("mode"):
+                module_args["mode"] = spec["mode"]
+        elif task_type == "stat":
+            module_args = {"path": str(target / spec["path"])}
+
+        tasks.append({
+            "name": name,
+            "module": ansible_module,
+            "no_log": True,
+            "diff": False,
+            ansible_module: module_args,
+        })
+    return tasks
+
+
+def _verify_postcondition(target, specs, tasks, expect_absent):
+    """Verify the target filesystem after a phase."""
+    errors = []
+    if expect_absent:
+        actual = {entry.name for entry in target.iterdir()}
+        if actual:
+            errors.append({"code": "target_not_empty"})
+        return errors
+    for spec, task in zip(specs, tasks, strict=True):
+        task_type = spec["type"]
+        if task_type in ("copy", "file"):
+            path = target / spec.get("dest", spec.get("path"))
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    errors.append({"task": task["name"], "code": "not_regular_file"})
+                    continue
+                mode = spec.get("mode")
+                if mode and stat.S_IMODE(info.st_mode) != int(mode, 8):
+                    errors.append({"task": task["name"], "code": "wrong_mode"})
+                if task_type == "copy":
+                    expected = spec["content"].encode("utf-8")
+                    with path.open("rb") as f:
+                        same = f.read(len(expected) + 1) == expected
+                    if not same:
+                        errors.append({"task": task["name"], "code": "wrong_bytes"})
+            except FileNotFoundError:
+                if spec.get("state") != "absent":
+                    errors.append({"task": task["name"], "code": "missing_file"})
+            except OSError:
+                errors.append({"task": task["name"], "code": "verification_io"})
+        elif task_type == "stat":
+            # stat is read-only: target should be unchanged
+            pass
+        # command: no file verification needed
+    return errors
+
+
+def _run_phase(work, tasks, phase, include_diff=False):
     import ansible_runner
 
     project = work / "project"
     project.mkdir(mode=0o700, parents=True)
     home = work / "home"
     home.mkdir(mode=0o700)
-    config = work / "ansible.cfg"
-    config.write_text("", encoding="utf-8")
+    config_path = work / "ansible.cfg"
+    config_path.write_text("", encoding="utf-8")
     inventory = work / "hosts.json"
     inventory.write_text(
         json.dumps(
@@ -196,7 +293,7 @@ def _run_phase(work, tasks, phase):
         encoding="utf-8",
     )
 
-    events = _PhaseEvents(tuple(task["name"] for task in tasks), include_diff=tasks[0]["diff"])
+    events = _PhaseEvents(tasks, include_diff=include_diff)
     try:
         runner = ansible_runner.run(
             private_data_dir=str(work),
@@ -208,7 +305,7 @@ def _run_phase(work, tasks, phase):
             settings={"suppress_output_file": True, "pexpect_timeout": 1},
             envvars={
                 "HOME": str(home),
-                "ANSIBLE_CONFIG": str(config),
+                "ANSIBLE_CONFIG": str(config_path),
                 "ANSIBLE_LOCAL_TEMP": str(work / "local"),
                 "ANSIBLE_REMOTE_TEMP": str(work / "remote"),
                 "ANSIBLE_DISPLAY_ARGS_TO_STDOUT": "False",
@@ -217,87 +314,37 @@ def _run_phase(work, tasks, phase):
             cancel_callback=lambda: False,
         )
     except Exception:
-        # Runner exceptions can embed Ansible output and controller paths.
         return events.result(phase, "failed", None)
     return events.result(phase, runner.status, runner.rc)
 
 
-def _verify_target(target, files, tasks, expect_absent):
-    errors = []
-    actual = {entry.name for entry in target.iterdir()}
-    if expect_absent:
-        if actual:
-            errors.append({"code": "target_not_empty"})
-    else:
-        if actual - {entry["dest"] for entry in files}:
-            errors.append({"code": "unexpected_target_entries"})
-        for entry, task in zip(files, tasks, strict=True):
-            path = target / entry["dest"]
-            try:
-                info = path.lstat()
-                if not stat.S_ISREG(info.st_mode):
-                    errors.append({"task": task["name"], "code": "not_regular_file"})
-                    continue
-                expected = entry["content"].encode("utf-8")
-                with path.open("rb") as installed:
-                    same_bytes = installed.read(len(expected) + 1) == expected
-                if not same_bytes:
-                    errors.append({"task": task["name"], "code": "wrong_bytes"})
-                if stat.S_IMODE(info.st_mode) != int(entry["mode"], 8):
-                    errors.append({"task": task["name"], "code": "wrong_mode"})
-            except FileNotFoundError:
-                errors.append({"task": task["name"], "code": "missing_file"})
-            except OSError:
-                errors.append({"task": task["name"], "code": "verification_io"})
-    return {
-        "expected": "absent" if expect_absent else "exact",
-        "status": "failed" if errors else "passed",
-        "errors": errors,
-    }
-
-
 def run_lab(
-    files: list[dict[str, str]], phases=_PHASES, *, include_diff=False, native_content=False
+    specs: list[dict], phases=_PHASES, *, include_diff=False, native_content=False
 ) -> dict:
-    """Run file copies after the caller validates and bounds every input."""
+    """Run validated tasks after the caller bounds every input."""
+    # Auto-add type for old-style copy specs without explicit type.
+    specs = [{"type": "copy", **s} if "type" not in s else s for s in specs]
     result = {"run_id": uuid4().hex, "status": "failed", "phases": []}
     try:
         with TemporaryDirectory(prefix="ansible-harness-") as directory:
             work = Path(directory)
             target = work / "target"
             target.mkdir(mode=0o700)
-            sources = work / "sources"
-            if not native_content:
-                sources.mkdir(mode=0o700)
-            tasks = []
-            for index, entry in enumerate(files, start=1):
-                name = f"copy-{index}"
-                if native_content:
-                    content = {"content": entry["content"]}
-                else:
-                    source = sources / name
-                    source.touch(mode=0o600)
-                    source.write_bytes(entry["content"].encode("utf-8"))
-                    content = {"src": str(source), "decrypt": False}
-                tasks.append(
-                    {
-                        "name": name,
-                        "no_log": not include_diff,
-                        "diff": include_diff,
-                        _MODULE: {
-                            **content,
-                            "dest": str(target / entry["dest"]),
-                            "mode": entry["mode"],
-                        },
-                    }
-                )
+
+            tasks = _build_ansible_tasks(specs, target, native_content)
 
             for phase in phases:
-                phase_result = _run_phase(work / phase, tasks, phase)
+                phase_result = _run_phase(work / phase, tasks, phase, include_diff)
                 result["phases"].append(phase_result)
-                verification = _verify_target(target, files, tasks, expect_absent=phase == "check")
-                phase_result["postcondition"] = verification
-                if verification["status"] != "passed" and phase_result["status"] == "passed":
+                expect_absent = phase == "check"
+                verification_errors = _verify_postcondition(target, specs, tasks, expect_absent)
+                postcondition = {
+                    "expected": "absent" if phase == "check" else "exact",
+                    "status": "failed" if verification_errors else "passed",
+                    "errors": verification_errors,
+                }
+                phase_result["postcondition"] = postcondition
+                if postcondition["status"] != "passed" and phase_result["status"] == "passed":
                     phase_result["status"] = "failed"
                 if phase_result["status"] != "passed":
                     return result

@@ -125,7 +125,7 @@ class CopySchemaTest(unittest.TestCase):
                 [dict(playbook(copy_task())[0], vars={"sensitive-key": "private"})],
                 "unsupported_play_field",
             ),
-            (playbook({"ansible.builtin.debug": {"msg": "private"}}), "invalid_task"),
+            (playbook({"ansible.builtin.debug": {"msg": "private"}}), "module_not_executable_in_lab"),
             (playbook(dict(copy_task(), delegate_to="private")), "invalid_task"),
             (playbook({COPY_MODULE: "private"}), "invalid_arguments"),
             (playbook({COPY_MODULE: {"dest": "dest", "content": ""}}), "missing_argument"),
@@ -168,7 +168,7 @@ class CopySchemaTest(unittest.TestCase):
             playbook(copy_task(content=literal), copy_task("empty.conf", ""))
         )
         self.assertEqual(result["status"], "valid")
-        self.assertEqual([file["content"] for file in result["files"]], [literal, ""])
+        self.assertEqual([t["content"] for t in result["tasks"]], [literal, ""])
         self.assertEqual(
             validate_playbook(playbook(copy_task(content="\ud800")))["errors"][0]["code"],
             "invalid_utf8",
@@ -184,7 +184,7 @@ class CopySchemaTest(unittest.TestCase):
 
     def test_revision_uses_canonical_file_specs_and_preserves_task_order(self):
         task = copy_task("a.conf")
-        expected = sha256(b'[{"content":"value\\n","dest":"a.conf","mode":"0640"}]').hexdigest()
+        expected = sha256(b'[{"content":"value\\n","dest":"a.conf","mode":"0640","type":"copy"}]').hexdigest()
         self.assertEqual(validate_playbook(playbook(task))["revision"], expected)
         reordered_arguments = {COPY_MODULE: dict(reversed(list(task[COPY_MODULE].items())))}
         reordered_play = [dict(tasks=[reordered_arguments], gather_facts=False, hosts="lab")]

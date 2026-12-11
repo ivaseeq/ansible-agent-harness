@@ -19,7 +19,14 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import McpError
 
 from .lab import run_lab
-from .schema import describe_copy, installed_doc, installed_module_index, validate_playbook
+from .schema import (
+    BLOCKED_MODULES,
+    EXECUTABLE_MODULES,
+    describe_copy,
+    installed_doc,
+    installed_module_index,
+    validate_playbook,
+)
 
 HARNESS_VERSION = version("ansible-agent-harness")
 server = Server("ansible-agent-harness", version=HARNESS_VERSION)
@@ -124,6 +131,7 @@ def environment_info():
         "ansible_core": version("ansible-core"),
         "ansible_runner": version("ansible-runner"),
         "collections": collections,
+        "executable_modules": sorted(EXECUTABLE_MODULES),
     }
 
 
@@ -148,6 +156,7 @@ def describe_module(arguments):
             "status": "ok",
             "module": module,
             "ansible_core": version("ansible-core"),
+            "executable_in_lab": module in EXECUTABLE_MODULES,
             **{
                 key: doc[key]
                 for key in ("short_description", "description", "options", "attributes")
@@ -209,14 +218,14 @@ def dispatch(name, arguments):
     checked = validate_playbook(arguments["playbook"])
     if checked["status"] != "valid":
         return checked
-    files = checked.pop("files")
+    tasks = checked.pop("tasks")
     if name == "validate_playbook":
         return checked
     native_content = isinstance(arguments["playbook"], str)
     if name == "preview_playbook":
         return {
             **run_lab(
-                files,
+                tasks,
                 ("check",),
                 include_diff=arguments.get("include_diff", False),
                 native_content=native_content,
@@ -225,11 +234,11 @@ def dispatch(name, arguments):
         }
     if name == "apply_playbook":
         return {
-            **run_lab(files, ("apply",), native_content=native_content),
+            **run_lab(tasks, ("apply",), native_content=native_content),
             "revision": checked["revision"],
         }
     if name == "test_playbook":
-        return {**run_lab(files, native_content=native_content), "revision": checked["revision"]}
+        return {**run_lab(tasks, native_content=native_content), "revision": checked["revision"]}
     return invalid_arguments()
 
 
