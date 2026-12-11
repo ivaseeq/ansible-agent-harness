@@ -12,6 +12,14 @@ from datetime import timedelta
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from .fingerprint import source_fingerprint, verify_source
+
+
+async def check_image(image):
+    async with session(image) as client:
+        info = await client.call_tool("environment_info", {})
+    verify_source(info.structuredContent or {}, source_fingerprint())
+
 
 def docker_local() -> list[str]:
     docker = shutil.which("docker")
@@ -67,6 +75,8 @@ async def session(image: str, **stdio_options):
 def retest(playbook: object, image: str) -> dict:
     async def verify():
         async with session(image) as client:
+            info = await client.call_tool("environment_info", {})
+            verify_source(info.structuredContent or {}, source_fingerprint())
             result = await client.call_tool("test_playbook", {"playbook": playbook})
             data = result.structuredContent or {}
             if (
@@ -94,5 +104,9 @@ def main():
 
         run_catalog(args.catalog)
         return
+    try:
+        asyncio.run(check_image(args.image))
+    except ValueError as exc:
+        parser.exit(1, f"{exc}\n")
     command = docker_command(args.image)
     os.execv(command[0], command)

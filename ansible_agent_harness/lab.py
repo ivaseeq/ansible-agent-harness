@@ -40,7 +40,12 @@ class _PhaseEvents:
         if tasks and isinstance(next(iter(tasks)), str):
             self.tasks = [{"name": t, "module": _COPY} for t in tasks]
         else:
-            self.tasks = [{"name": t["name"], "module": task_modules[t["name"]]} if task_modules else {"name": t["name"], "module": t.get("module", _COPY)} for t in tasks]
+            self.tasks = [
+                {"name": t["name"], "module": task_modules[t["name"]]}
+                if task_modules
+                else {"name": t["name"], "module": t.get("module", _COPY)}
+                for t in tasks
+            ]
         self.task_names = {t["name"] for t in self.tasks}
         self.task_modules = {t["name"]: t["module"] for t in self.tasks}
         self.outcomes = {}
@@ -70,7 +75,9 @@ class _PhaseEvents:
             return
         expected_module = self.task_modules.get(task)
         actual_module = data.get("task_action")
-        if actual_module is None or (expected_module is not None and actual_module != expected_module):
+        if actual_module is None or (
+            expected_module is not None and actual_module != expected_module
+        ):
             self.errors.add("unexpected_task_action")
             return
         if task in self.outcomes:
@@ -173,7 +180,7 @@ class _PhaseEvents:
 
 def _build_ansible_tasks(specs, target, native_content, include_diff=False):
     """Convert validated task specs into Ansible task dicts.
-    
+
     include_diff: if True, set diff=True and no_log=False so Ansible emits
     file diffs for Runner to capture. Used for preview (check) phase.
     """
@@ -186,16 +193,23 @@ def _build_ansible_tasks(specs, target, native_content, include_diff=False):
 
         if task_type == "copy":
             if native_content:
-                module_args = {"content": spec["content"], "dest": str(target / spec["dest"]),
-                               "mode": spec["mode"]}
+                module_args = {
+                    "content": spec["content"],
+                    "dest": str(target / spec["dest"]),
+                    "mode": spec["mode"],
+                }
             else:
                 # Use a source file to test extraction from Runner inputs.
                 source = target.parent / "sources" / name
                 source.parent.mkdir(mode=0o700, exist_ok=True)
                 source.touch(mode=0o600)
                 source.write_bytes(spec["content"].encode("utf-8"))
-                module_args = {"src": str(source), "dest": str(target / spec["dest"]),
-                               "mode": spec["mode"], "decrypt": False}
+                module_args = {
+                    "src": str(source),
+                    "dest": str(target / spec["dest"]),
+                    "mode": spec["mode"],
+                    "decrypt": False,
+                }
         elif task_type == "command":
             module_args = {"argv": spec["argv"], "expand_argument_vars": False}
             if spec.get("chdir"):
@@ -210,12 +224,14 @@ def _build_ansible_tasks(specs, target, native_content, include_diff=False):
         elif task_type == "stat":
             module_args = {"path": str(target / spec["path"])}
 
-        tasks.append({
-            "name": name,
-            "no_log": not include_diff,
-            "diff": include_diff,
-            ansible_module: module_args,
-        })
+        tasks.append(
+            {
+                "name": name,
+                "no_log": not include_diff,
+                "diff": include_diff,
+                ansible_module: module_args,
+            }
+        )
     return tasks
 
 
@@ -329,9 +345,7 @@ def _run_phase(work, tasks, phase, include_diff=False, task_modules=None):
     return events.result(phase, runner.status, runner.rc)
 
 
-def run_lab(
-    specs: list[dict], phases=_PHASES, *, include_diff=False, native_content=False
-) -> dict:
+def run_lab(specs: list[dict], phases=_PHASES, *, include_diff=False, native_content=False) -> dict:
     """Run validated tasks after the caller bounds every input."""
     # Auto-add type for old-style copy specs without explicit type.
     specs = [{"type": "copy", **s} if "type" not in s else s for s in specs]

@@ -11,6 +11,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from .client import docker_local, session
+from .fingerprint import source_fingerprint, verify_source
 from .server import HARNESS_VERSION, protect_stdio_logs, reject_unknown_tools
 from .server import list_tools as lab_tools
 from .server import tools as worker_tools
@@ -144,6 +145,10 @@ def serve_catalog(profiles):
             if result.isError:
                 return error("environment_probe_failed")
             data = result.structuredContent or {}
+            try:
+                verify_source(data, source_fingerprint())
+            except ValueError:
+                return error("environment_source_fingerprint_mismatch")
             if data.get("environment_id") != image or any(
                 data.get(key) != value for key, value in expected.items()
             ):
