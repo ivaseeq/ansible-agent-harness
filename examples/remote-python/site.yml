@@ -1,0 +1,20 @@
+---
+- name: Run a Python-dependent module under the SSH user's project environment
+  hosts: web
+  gather_facts: false
+  vars:
+    harness_venv_project: dependency-demo
+  roles:
+    - harness_remote_venv
+  tasks:
+    - name: Read the dependency from the project interpreter
+      remote_python_info:
+      register: remote_python_info_result
+      vars:
+        ansible_python_interpreter: "{{ harness_remote_venv.python }}"
+      when: harness_remote_venv.ready
+
+    - name: Explain the first preview for this SSH account
+      ansible.builtin.debug:
+        msg: "Apply prepares {{ harness_remote_venv.project_path }} as {{ harness_remote_venv.user }}. Tasks that require this environment will then run."
+      when: not harness_remote_venv.ready

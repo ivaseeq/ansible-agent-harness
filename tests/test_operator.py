@@ -30,7 +30,12 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.name = "ah-ssh-" + uuid4().hex[:12]
-        image = command("docker", "build", "-q", str(ROOT / "tests/ssh"), timeout=300)
+        fixture = (
+            "minimal-python" if self._testMethodName == "test_managed_project_python" else "ssh"
+        )
+        image = command(
+            "docker", "build", "-q", "--target", fixture, str(ROOT / "tests/ssh"), timeout=300
+        )
         self.network = command("docker", "network", "create", "--internal", self.name)
         self.addCleanup(command, "docker", "network", "rm", self.name)
         known = self.root / "known"
@@ -67,7 +72,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 stream.write(f"{name} {(path / 'host.pub').read_text()}")
             hosts[name] = {
                 "ansible_host": addr,
-                "ansible_python_interpreter": "/usr/local/bin/python",
+                "ansible_python_interpreter": "auto_silent"
+                if fixture == "minimal-python"
+                else "/usr/local/bin/python",
                 "ansible_ssh_common_args": shlex.join(
                     [
                         "-o",
@@ -438,6 +445,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertIn("environment_or_inventory_unavailable", str(unavailable))
             if receipt_path := os.environ.get("HARNESS_TEST_INVENTORY_RECEIPT"):
+                command("docker", "tag", image, "ansible-agent-harness:verified-ssh-" + image[7:19])
                 Path(receipt_path).write_text(
                     json.dumps(
                         {
@@ -448,6 +456,242 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                             "limited": limited,
                             "denied": denied,
                         },
+                        indent=2,
+                    )
+                )
+
+    async def test_managed_project_python(self):
+        from datetime import timedelta
+
+        cfg, prefix, signer, _ = self.approval_policy("prepared")
+        targets = self.root / "target-registry.json"
+        targets.write_text(json.dumps({"managed": {"approval_config": str(cfg)}}))
+        params = StdioServerParameters(
+            command=self.params.command,
+            args=["--catalog", str(ROOT / "examples/environments.json"), "--targets", str(targets)],
+            env={
+                k: os.environ[k]
+                for k in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
+                if k in os.environ
+            },
+        )
+        example = ROOT / "examples/remote-python"
+        files = {
+            "library/remote_python_info.py": (
+                example / "library/remote_python_info.py"
+            ).read_text(),
+            "requirements-remote.txt": (example / "requirements-remote.txt").read_text(),
+        }
+        tasks = [
+            {
+                "name": "Prove interpreter and imported library",
+                "remote_python_info": {},
+                "register": "observed",
+                "vars": {"ansible_python_interpreter": "{{ harness_remote_venv.python }}"},
+                "when": "harness_remote_venv.ready",
+            },
+            {
+                "ansible.builtin.copy": {
+                    "dest": "/managed/python.json",
+                    "content": "{{ {'module': observed, 'base': harness_remote_venv.base_python, 'revision': harness_remote_venv.requirements_revision} | to_json }}",
+                    "mode": "0644",
+                },
+                "when": "harness_remote_venv.ready",
+            },
+        ]
+        play = {
+            "hosts": "managed",
+            "gather_facts": False,
+            "roles": ["harness_remote_venv"],
+            "vars": {
+                "harness_venv_project": "integration",
+                "harness_venv_bootstrap_url": "file:///opt/test-packages/virtualenv.pyz",
+            },
+            "tasks": tasks,
+        }
+        # Store only stable proof fields so a repeated write is naturally idempotent.
+        tasks[1]["ansible.builtin.copy"]["content"] = (
+            "{{ {'executable': observed.executable, 'uid': observed.uid, 'home': observed.home, 'library': observed.library, 'version': observed.version, 'base': harness_remote_venv.base_python} | to_json }}"
+        )
+        play["environment"] = {
+            "PIP_CONFIG_FILE": "/etc/harness-test-pip.conf",
+            "PIP_TARGET": "/managed/pip-target-escape",
+            "PIP_PREFIX": "/managed/pip-prefix-escape",
+            "PIP_USER": "true",
+        }
+        for container in self.containers.values():
+            subprocess.run(
+                ["docker", "exec", "-i", container, "tee", "/etc/harness-test-pip.conf"],
+                input=b"[global]\nno-index=true\nfind-links=file:///opt/test-packages\nindex-url=https://example:FAKE-PIP-MARKER@mirror.invalid/simple\ntarget=/managed/pip-config-escape\n",
+                stdout=subprocess.DEVNULL,
+                check=True,
+            )
+        files["site.yml"] = json.dumps([play])
+        async with (
+            stdio_client(params) as (r, w),
+            ClientSession(r, w, read_timeout_seconds=timedelta(minutes=12)) as client,
+        ):
+            await client.initialize()
+
+            async def call(name, args, *, ok=True):
+                result = await client.call_tool(name, args)
+                self.assertNotIn("FAKE-PIP-MARKER", result.model_dump_json())
+                self.assertEqual(not result.isError, ok, result.structuredContent)
+                return result.structuredContent
+
+            env = await call(
+                "prepare_environment",
+                {
+                    "python": "3.13.17",
+                    "ansible_core": "2.20.11",
+                    "collections": {"ansible.posix": "2.1.0"},
+                },
+            )
+
+            async def preview(files, args=None, ok=True):
+                return await call(
+                    "preview_inventory_project",
+                    {
+                        "target": "managed",
+                        "environment_id": env["environment_id"],
+                        "entrypoint": "site.yml",
+                        "args": args or [],
+                        "files": files,
+                    },
+                    ok=ok,
+                )
+
+            async def authorize_apply(staged, ok=True):
+                rid = staged["request_id"]
+                statement = self.root / (rid + ".json")
+                statement.write_bytes(subprocess.check_output([*prefix, "review", rid, "approve"]))
+                command(
+                    "ssh-keygen",
+                    "-Y",
+                    "sign",
+                    "-f",
+                    str(signer),
+                    "-n",
+                    "ansible-harness-approval-v1",
+                    str(statement),
+                )
+                command(*prefix, "register", rid, str(statement), str(statement) + ".sig")
+                return await call(
+                    "apply_inventory_project", {"execution_id": staged["execution_id"]}, ok=ok
+                )
+
+            root = "/home/writer/.ansible-harness-venvs/integration"
+
+            def remote(c, *args):
+                return command("docker", "exec", c, *args)
+
+            def actual(c):
+                return json.loads(remote(c, "cat", "/managed/python.json"))
+
+            initial = await preview(files)
+            self.assertTrue(all(v["changed"] == 1 for v in initial["hosts"].values()))
+            await call(
+                "apply_inventory_project", {"execution_id": initial["execution_id"]}, ok=False
+            )
+            for c in self.containers.values():
+                for user in ("writer", "reader"):
+                    remote(c, "test", "!", "-e", f"/home/{user}/.ansible-harness-venvs")
+            applied = await authorize_apply(initial)
+            self.assertTrue(all(v["changed"] == 2 for v in applied["hosts"].values()))
+            generations = {}
+            for h, c in self.containers.items():
+                data = actual(c)
+                self.assertEqual(data["uid"], int(remote(c, "id", "-u", "writer")))
+                self.assertEqual(data["home"], "/home/writer")
+                self.assertEqual(data["version"], "1.17.0")
+                self.assertTrue(data["base"].startswith("/usr/bin/python3"), data)
+                self.assertTrue(data["library"].startswith(root + "/env-"), data)
+                generations[h] = remote(c, "readlink", root + "/current")
+                self.assertEqual(data["executable"], root + "/" + generations[h] + "/bin/python")
+                self.assertEqual(
+                    remote(c, "stat", "-c", "%U", root + "/" + generations[h]), "writer"
+                )
+                remote(
+                    c,
+                    "/usr/bin/python3",
+                    "-c",
+                    "import importlib.util; assert importlib.util.find_spec('six') is None",
+                )
+            repeat = await authorize_apply(await preview(files))
+            clean = await authorize_apply(await preview(files, ["--check"]))
+            for report in (repeat, clean):
+                self.assertTrue(all(v["changed"] == 0 for v in report["hosts"].values()), report)
+            locked = files["requirements-remote.txt"]
+            files["requirements-remote.txt"] = locked + "not-an-installed-fixture-package==0.0.1\n"
+            failed = await authorize_apply(await preview(files), ok=False)
+            self.assertTrue(all(v["failures"] == 1 for v in failed["hosts"].values()))
+            for h, c in self.containers.items():
+                self.assertEqual(remote(c, "readlink", root + "/current"), generations[h])
+                remote(
+                    c, actual(c)["executable"], "-c", "import six; assert six.__version__=='1.17.0'"
+                )
+            files["requirements-remote.txt"] = (
+                "six==1.16.0 --hash=sha256:8abb2f1d86890a2dfb989f9a77cfcfd3e47c2a354b01111771326f8aa26e0254\n"
+            )
+            updated = await authorize_apply(await preview(files))
+            observations = {}
+            for h, c in self.containers.items():
+                for path in ("pip-target-escape", "pip-prefix-escape", "pip-config-escape"):
+                    remote(c, "test", "!", "-e", "/managed/" + path)
+                observations[h] = actual(c)
+                self.assertEqual(observations[h]["version"], "1.16.0")
+                self.assertNotEqual(remote(c, "readlink", root + "/current"), generations[h])
+                remote(c, "test", "!", "-e", "/home/reader/.ansible-harness-venvs")
+            alt_play = {
+                **play,
+                "vars": {**play["vars"], "harness_venv_project": "other-project"},
+                "tasks": [],
+            }
+            alt = await authorize_apply(
+                await preview({**files, "site.yml": json.dumps([alt_play])}, ["--limit", "one"])
+            )
+            self.assertEqual(set(alt["hosts"]), {"one"})
+            remote(
+                self.containers["one"],
+                "test",
+                "-x",
+                "/home/writer/.ansible-harness-venvs/other-project/current/bin/python",
+            )
+            remote(
+                self.containers["two"],
+                "test",
+                "!",
+                "-e",
+                "/home/writer/.ansible-harness-venvs/other-project",
+            )
+            for h, c in self.containers.items():
+                self.assertEqual(actual(c), observations[h])
+            bad = {
+                **files,
+                "site.yml": json.dumps(
+                    [{**play, "vars": {**play["vars"], "harness_venv_project": "../escape"}}]
+                ),
+            }
+            await preview(bad, ok=False)
+            if output := os.environ.get("HARNESS_MANAGED_PYTHON_RECEIPT"):
+                command(
+                    "docker",
+                    "tag",
+                    env["environment_id"],
+                    "ansible-agent-harness:verified-remote-" + env["environment_id"][7:19],
+                )
+                Path(output).write_text(
+                    json.dumps(
+                        dict(
+                            environment=env,
+                            initial=initial,
+                            apply=applied,
+                            repeat=repeat,
+                            check=clean,
+                            failed=failed,
+                            updated=updated,
+                            hosts=observations,
+                        ),
                         indent=2,
                     )
                 )

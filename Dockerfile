@@ -6,6 +6,7 @@ ADD --checksum=sha256:5ff232cf69492a991f2a0990dbb23ef25a600b7e9209de6e33377a6ff0
 RUN --network=none ansible-galaxy collection install --offline --no-deps -p /opt/collections /tmp/ansible-posix-2.1.0.tar.gz && rm /tmp/ansible-posix-2.1.0.tar.gz
 COPY pyproject.toml README.md LICENSE ./
 COPY ansible_agent_harness ansible_agent_harness
+RUN mkdir -p /usr/share/ansible/roles && ln -s /opt/harness/ansible_agent_harness/roles/harness_remote_venv /usr/share/ansible/roles/
 RUN pip install --no-deps --no-build-isolation . && mkdir -p /etc/ansible && touch /etc/ansible/ansible.cfg
 ENV HOME=/tmp/home PYTHONDONTWRITEBYTECODE=1 ANSIBLE_CONFIG=/etc/ansible/ansible.cfg ANSIBLE_NOCOLOR=1 ANSIBLE_COLLECTIONS_PATH=/opt/collections
 USER 65532:65532
@@ -17,6 +18,7 @@ COPY requirements.lock .
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r requirements.lock
 COPY pyproject.toml README.md LICENSE ./
 COPY ansible_agent_harness ansible_agent_harness
+RUN mkdir -p /usr/share/ansible/roles && ln -s /opt/harness/ansible_agent_harness/roles/harness_remote_venv /usr/share/ansible/roles/
 RUN pip install --no-deps --no-build-isolation . && mkdir -p /etc/ansible /opt/collections && touch /etc/ansible/ansible.cfg
 ENV HOME=/tmp/home PYTHONDONTWRITEBYTECODE=1 ANSIBLE_CONFIG=/etc/ansible/ansible.cfg ANSIBLE_NOCOLOR=1 ANSIBLE_COLLECTIONS_PATH=/opt/collections
 USER 65532:65532

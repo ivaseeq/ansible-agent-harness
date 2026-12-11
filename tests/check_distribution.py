@@ -21,7 +21,15 @@ def main(dist):
     source_license = (Path(__file__).resolve().parents[1] / "LICENSE").read_bytes()
     (wheel,) = dist.glob("*.whl")
     (sdist,) = dist.glob("*.tar.gz")
+    role = Path(__file__).resolve().parents[1] / "ansible_agent_harness/roles/harness_remote_venv"
+    members = [p for p in role.rglob("*") if p.suffix in {".py", ".yml"}]
     with ZipFile(wheel) as archive:
+        for p in members:
+            name = (
+                "ansible_agent_harness/roles/harness_remote_venv/" + p.relative_to(role).as_posix()
+            )
+            if archive.read(name) != p.read_bytes():
+                raise SystemExit(f"Packaged role differs: {name}")
         (metadata,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
         license_path = metadata.removesuffix("METADATA") + "licenses/LICENSE"
         check_license(

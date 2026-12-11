@@ -15,6 +15,8 @@ launcher also supports the original typed file-task tools.
 
 Enable `--targets` on the catalog launcher to run the exact prepared Python, Core and collection versions on an SSH group. Preview returns an execution ID that applies the same image and project revision. Start with an empty targets file (`{}`) to use discovery before registering hosts. [Inventory setup and example calls](docs/catalog-inventory.md)
 
+For modules with managed-host Python dependencies, the optional `harness_remote_venv` role prepares a project venv under the SSH user’s home during apply. [Role and example](docs/managed-python.md)
+
 ## Installation
 
 Install the launcher in the Python environment you use for Ansible. The

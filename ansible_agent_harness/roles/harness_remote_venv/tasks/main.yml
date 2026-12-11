@@ -1,0 +1,8 @@
+---
+- name: Prepare the SSH user's project Python environment
+  become: false
+  harness_project_venv:
+    project: "{{ harness_venv_project }}"
+    requirements: "{{ lookup('ansible.builtin.file', harness_venv_requirements, rstrip=false) }}"
+    bootstrap_url: "{{ harness_venv_bootstrap_url }}"
+  register: harness_remote_venv

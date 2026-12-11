@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ansible-agent-harness"
-version = "0.1.1"
+version = "0.1.2"
 description = "Disposable Ansible lab for file configuration tasks over MCP"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -28,3 +28,6 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.setuptools.package-data]
+ansible_agent_harness = ["roles/*/defaults/*.yml", "roles/*/tasks/*.yml", "roles/*/library/*.py"]

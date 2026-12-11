@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Add an optional Ansible role for per-project Python dependencies on SSH nodes, with check-mode reporting, private generations, pip mirror support and atomic activation.
+
 ## 0.1.1
 
 - Prepare a catalog environment and run the same image and project snapshot on an operator SSH inventory through stdio. Preview and apply support native flags, isolated SSH identities, inventory groups and optional signed approval.
