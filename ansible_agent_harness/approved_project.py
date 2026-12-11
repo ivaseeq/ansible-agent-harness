@@ -30,6 +30,23 @@ def host_variables(raw):
     return group, hosts
 
 
+def read_identity(key):
+    if not key.is_absolute() or key.lstat().st_mode & 0o077:
+        raise ApprovalError("Use an absolute path to a private SSH identity.")
+    private = operator_file(key)
+    with NamedTemporaryFile() as snapshot:
+        snapshot.write(private)
+        snapshot.flush()
+        public = subprocess.run(
+            ["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", snapshot.name],
+            check=True,
+            capture_output=True,
+            timeout=5,
+        ).stdout.split()[:2]
+    identity = tuple(public)
+    return private, identity
+
+
 def load_runtime(config):
     if not isinstance(config, dict) or set(config) != {
         "image",
@@ -55,19 +72,7 @@ def load_runtime(config):
         _, hosts = host_variables(inputs[field])
         for host, variables in hosts.items():
             key = Path(variables["ansible_ssh_private_key_file"])
-            if not key.is_absolute() or key.lstat().st_mode & 0o077:
-                raise ApprovalError("Use an absolute path to a private SSH identity.")
-            private = operator_file(key)
-            with NamedTemporaryFile() as snapshot:
-                snapshot.write(private)
-                snapshot.flush()
-                public = subprocess.run(
-                    ["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", snapshot.name],
-                    check=True,
-                    capture_output=True,
-                    timeout=5,
-                ).stdout.split()[:2]
-            identity = tuple(public)
+            private, identity = read_identity(key)
             if identity in identities:
                 raise ApprovalError(
                     "Use distinct SSH identities for each protected host and access level."
@@ -134,7 +139,7 @@ def review_targets(policy, names):
     return result
 
 
-def run_snapshot(policy, project, *, preview):
+def run_snapshot(policy, project, *, preview, native_limit=False, require_all=True):
     inputs = policy.inventories
     field = "check_inventory" if preview else "inventory"
     group, hosts = host_variables(inputs[field])
@@ -150,11 +155,23 @@ def run_snapshot(policy, project, *, preview):
             ansible_ssh_common_args=f"-o HostKeyAlias={host} -o UserKnownHostsFile=/tmp/credentials/known_hosts "
             "-o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes",
         )
+    inventory = {group: {"hosts": selected}}
+    if "groups" in inputs:
+        inventory = {
+            name: {
+                "hosts": {h: {} for h in details["hosts"] if h in selected},
+                "children": {g: {} for g in details["children"]},
+                "vars": details["vars"],
+            }
+            for name, details in strict_json(inputs["groups"]).items()
+        }
+        inventory.setdefault("all", {})["hosts"] = selected
     payload = {
         "project": project,
         "keys": keys,
         "known_hosts": inputs["known_hosts"].decode(),
-        "inventory": {group: {"hosts": selected}},
+        "inventory": inventory,
+        "native_limit": native_limit,
         "preview": preview,
         "source": source_fingerprint(),
     }
@@ -197,7 +214,8 @@ def run_snapshot(policy, project, *, preview):
             raise ApprovalError("Invalid SSH recap.")
     passed = (
         report["status"] == "passed"
-        and raw.keys() == selected.keys()
+        and bool(raw)
+        and (not require_all or raw.keys() == selected.keys())
         and all(not (c["failures"] or c["dark"]) for c in raw.values())
     )
     return {"status": "passed" if passed else "failed", "hosts": raw}
@@ -224,7 +242,9 @@ def worker():
         inventory = Path(tmp) / "inventory.json"
         inventory.write_bytes(canonical(data["inventory"]))
         args = ["--check", "--diff"] if data["preview"] else []
-        args += [*project["args"], "--limit", ",".join(project["hosts"])]
+        args += project["args"]
+        if not data.get("native_limit"):
+            args += ["--limit", ",".join(project["hosts"])]
         result = run_native(root, inventory, project["entrypoint"], args, cancel=lambda: False)
         print(json.dumps({"status": result["status"], "hosts": result["hosts"]}))
 

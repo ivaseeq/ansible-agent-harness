@@ -134,6 +134,324 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_selected_environment_runs_native_inventory(self):
+        from datetime import timedelta
+
+        project = self.root / "project"
+        role = project / "roles" / "stamp"
+        (role / "tasks").mkdir(parents=True)
+        (role / "templates").mkdir()
+        (project / "group_vars").mkdir()
+        (project / "group_vars" / "web.yml").write_text("stamp: exact-runtime\n")
+        (project / "site.yml").write_text(
+            "- hosts: fleet\n  gather_facts: false\n  roles: [stamp]\n"
+        )
+        (role / "templates" / "value.j2").write_text(
+            "{{ stamp }} {{ inventory_hostname }} {{ ansible_version.full }}\n"
+        )
+        tasks = [
+            {
+                "ansible.builtin.assert": {
+                    "that": [
+                        "ansible_version.full == '2.20.11'",
+                        """lookup('pipe', ansible_playbook_python ~ ' --version') == 'Python 3.13.17'""",
+                        """lookup('env','SSH_AUTH_SOCK') == ''""",
+                        """lookup('pipe','ls /tmp/credentials | sort | paste -sd, -') in ['key-0,key-1,known_hosts','key-0,known_hosts']""",
+                        """lookup('pipe', 'test ! -S /var/run/docker.sock && echo absent') == 'absent'""",
+                    ]
+                }
+            },
+            {
+                "ansible.builtin.template": {
+                    "src": "value.j2",
+                    "dest": "/managed/value",
+                    "mode": "0644",
+                }
+            },
+            {
+                "ansible.posix.mount": {
+                    "path": "/mnt/harness",
+                    "src": "tmpfs",
+                    "fstype": "tmpfs",
+                    "opts": "defaults",
+                    "state": "present",
+                    "fstab": "/managed/fstab",
+                }
+            },
+        ]
+        fingerprints = {}
+        for user in ("reader", "writer"):
+            fingerprints[user] = [
+                command("ssh-keygen", "-lf", str(self.root / f"{h}-{user}.pub")).split()[1]
+                for h in ("one", "two")
+            ]
+        tasks[:0] = [
+            {
+                "ansible.builtin.command": "id -un",
+                "check_mode": False,
+                "changed_when": False,
+                "register": "remote_user",
+            },
+            {
+                "ansible.builtin.assert": {
+                    "that": [
+                        "remote_user.stdout == ('reader' if ansible_check_mode else 'writer')",
+                        "lookup('pipe', 'for f in /tmp/credentials/key-*; do ssh-keygen -lf $f | cut -d\" \" -f2; done').split() | difference(reader_ids if ansible_check_mode else writer_ids) | length == 0",
+                    ]
+                },
+                "vars": {
+                    "reader_ids": fingerprints["reader"],
+                    "writer_ids": fingerprints["writer"],
+                },
+            },
+        ]
+        (role / "tasks" / "main.yml").write_text(json.dumps(tasks))
+        (project / "requirements.yml").write_text(
+            "collections:\n  - name: ansible.posix\n    version: 2.1.0\n"
+        )
+        inv = self.root / "fleet.ini"
+        native = json.loads(self.inventories["writer"].read_bytes())["managed"]["hosts"]
+        inv.write_text(
+            "[web]\n"
+            + "".join(
+                f"{h} ansible_host={v['ansible_host']} ansible_python_interpreter=/usr/local/bin/python\n"
+                for h, v in native.items()
+            )
+            + "[fleet:children]\nweb\n[outside]\nother ansible_host=192.0.2.1\n"
+        )
+        for c in self.containers.values():
+            command(
+                "docker",
+                "exec",
+                c,
+                "install",
+                "-m",
+                "0644",
+                "-o",
+                "writer",
+                "/dev/null",
+                "/managed/fstab",
+            )
+        config = {
+            "inventory": str(inv),
+            "network": self.network,
+            "known_hosts": str(self.root / "known"),
+            "group": "fleet",
+        }
+        for mode, user in [("preview", "reader"), ("apply", "writer")]:
+            config[mode] = {
+                "user": user,
+                "key": {h: str(self.root / f"{h}-{user}") for h in native},
+            }
+        targetfile = self.root / "targets.json"
+        cfg, prefix, signer, _ = self.approval_policy("prepared")
+        targets = {"fleet": config, "signed": {"approval_config": str(cfg)}}
+        ephemeral = self.root / "variant"
+        ephemeral.mkdir()
+        catalog = json.loads((ROOT / "examples/environments.json").read_bytes())
+        for item in catalog.values():
+            item["context"] = str(ROOT)
+        fixture_profile = {
+            **catalog["current"],
+            "context": str(ephemeral),
+            "target": "test",
+            "python": "3.13.17",
+            "ansible_core": "2.20.11",
+            "collections": {"ansible.posix": "2.1.0"},
+        }
+        catfile = self.root / "catalog.json"
+        catfile.write_text(json.dumps(catalog))
+        targetfile.write_text(json.dumps(targets))
+        params = StdioServerParameters(
+            command=self.params.command,
+            args=[
+                "--catalog",
+                str(catfile),
+                "--targets",
+                str(targetfile),
+                "--project-root",
+                str(project),
+            ],
+            env={
+                key: os.environ[key]
+                for key in ("DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT")
+                if key in os.environ
+            },
+        )
+        async with (
+            stdio_client(params) as (read, write),
+            ClientSession(read, write, read_timeout_seconds=timedelta(minutes=12)) as client,
+        ):
+            await client.initialize()
+
+            async def call(name, arguments, *, success=True, rpc=None):
+                result = await (rpc or client).call_tool(name, arguments)
+                self.assertEqual(not result.isError, success, result.structuredContent)
+                return result.structuredContent
+
+            targetfile.write_text("{}")
+            self.assertEqual((await call("list_inventory_targets", {}))["targets"], [])
+            exact = {
+                "python": "3.13.17",
+                "ansible_core": "2.20.11",
+                "collections": {"ansible.posix": "2.1.0"},
+            }
+            env = await call("prepare_environment", exact)
+            image = env["environment_id"]
+            self.assertEqual({k: env[k] for k in exact}, exact)
+            preview = {"environment_id": image, "entrypoint": "site.yml", "target": "fleet"}
+            step = "preview_inventory_project"
+            apply = "apply_inventory_project"
+            self.assertIn(
+                "environment_not_prepared",
+                str(
+                    await call(
+                        step, {**preview, "environment_id": "sha256:" + "0" * 64}, success=False
+                    )
+                ),
+            )
+            self.assertIn("unknown_inventory_target", str(await call(step, preview, success=False)))
+            targetfile.write_text(json.dumps(targets))
+            await call(step, {**preview, "hosts": ["other"]}, success=False)
+            staged = await call(step, preview)
+            self.assertEqual(staged["environment_id"], image)
+            self.assertEqual(set(staged["hosts"]), {"one", "two"})
+            for c in self.containers.values():
+                command("docker", "exec", c, "test", "!", "-e", "/managed/value")
+                command("docker", "exec", c, "test", "!", "-s", "/managed/fstab")
+            (role / "templates" / "value.j2").write_text("changed after preview\n")
+            applied = await call(apply, {"execution_id": staged["execution_id"]})
+            self.assertEqual(applied["revision"], staged["revision"])
+            self.assertEqual(applied["environment_id"], image)
+            for h, c in self.containers.items():
+                expected = f"exact-runtime {h} 2.20.11\n".encode()
+                for path, data in [
+                    ("/managed/value", expected),
+                    ("/managed/fstab", b"tmpfs /mnt/harness tmpfs defaults 0 0\n"),
+                ]:
+                    self.assertEqual(
+                        subprocess.check_output(["docker", "exec", c, "cat", path]), data
+                    )
+                self.assertEqual(applied["hosts"][h]["changed"], 2)
+            repeated = await call(apply, {"execution_id": staged["execution_id"]})
+            self.assertTrue(all(h["changed"] == 0 for h in repeated["hosts"].values()))
+            limited = await call(step, {**preview, "args": ["--limit", "two"]})
+            self.assertEqual(set(limited["hosts"]), {"two"})
+            self.assertEqual(
+                set((await call(apply, {"execution_id": limited["execution_id"]}))["hosts"]),
+                {"two"},
+            )
+            inv.write_text(inv.read_text() + "\n")
+            await call(apply, {"execution_id": limited["execution_id"]}, success=False)
+            known = self.root / "known"
+            original_known = known.read_bytes()
+            known.write_bytes(b"")
+            untrusted_host = await call(step, {**preview, "hosts": ["one"]}, success=False)
+            self.assertEqual(untrusted_host["hosts"]["one"]["dark"], 1)
+            known.write_bytes(original_known)
+            denied = await call(
+                step,
+                {
+                    **preview,
+                    "files": {
+                        "site.yml": "- hosts: web\n  gather_facts: false\n  tasks:\n    - ansible.builtin.shell: echo forbidden > /managed/value\n      check_mode: false\n"
+                    },
+                },
+                success=False,
+            )
+            self.assertTrue(all(h["failures"] == 1 for h in denied["hosts"].values()))
+            signed_project = {
+                "site.yml": "- hosts: managed\n  gather_facts: false\n  tasks:\n    - ansible.builtin.copy: {dest: /managed/signed, content: approved, mode: '0644'}\n"
+            }
+            signed = await call(
+                step,
+                {
+                    **preview,
+                    "target": "signed",
+                    "files": signed_project,
+                    "args": ["--limit", "one"],
+                },
+            )
+            self.assertTrue(signed["requires_approval"])
+            self.assertEqual(set(signed["hosts"]), {"one"})
+            rid = signed["request_id"]
+            apply_args = {"execution_id": signed["execution_id"]}
+            await call(apply, apply_args, success=False)
+            command("docker", "exec", self.containers["one"], "test", "!", "-e", "/managed/signed")
+            statement = self.root / "approval-statement.json"
+            statement.write_bytes(subprocess.check_output([*prefix, "review", rid, "approve"]))
+            self.assertEqual(json.loads(statement.read_bytes())["request"]["environment_id"], image)
+            command(
+                "ssh-keygen",
+                "-Y",
+                "sign",
+                "-f",
+                str(signer),
+                "-n",
+                "ansible-harness-approval-v1",
+                str(statement),
+            )
+            command(*prefix, "register", rid, str(statement), str(statement) + ".sig")
+            self.assertEqual((await call(apply, apply_args))["delivery"], "new")
+            self.assertEqual((await call(apply, apply_args))["delivery"], "existing")
+            self.assertEqual(
+                command("docker", "exec", self.containers["one"], "cat", "/managed/signed"),
+                "approved",
+            )
+            command("docker", "exec", self.containers["two"], "test", "!", "-e", "/managed/signed")
+
+            # Remove a uniquely labelled image owned by this test. A different prepared
+            # image remains available and must never be substituted.
+            tag = "ansible-harness-fixture:" + self.name
+            command("docker", "tag", image, tag)
+            self.addCleanup(command, "docker", "image", "rm", tag)
+            (ephemeral / "Dockerfile").write_text(
+                f"FROM {tag} AS test\nLABEL fixture={self.name}\n"
+            )
+            catfile.write_text(
+                json.dumps(
+                    {
+                        "ephemeral": fixture_profile,
+                        "imported": {
+                            **exact,
+                            "ansible_runner": env["ansible_runner"],
+                            "image": image,
+                        },
+                    }
+                )
+            )
+            async with (
+                stdio_client(params) as (r, w),
+                ClientSession(r, w, read_timeout_seconds=timedelta(minutes=3)) as extra,
+            ):
+                await extra.initialize()
+                imported = await call("prepare_environment", {"profile": "imported"}, rpc=extra)
+                self.assertEqual(imported["environment_id"], image)
+                gone = await call("prepare_environment", {"profile": "ephemeral"}, rpc=extra)
+                self.assertNotEqual(gone["environment_id"], image)
+                command("docker", "image", "rm", gone["environment_id"])
+                unavailable = await call(
+                    step,
+                    {**preview, "environment_id": gone["environment_id"]},
+                    success=False,
+                    rpc=extra,
+                )
+                self.assertIn("environment_or_inventory_unavailable", str(unavailable))
+            if receipt_path := os.environ.get("HARNESS_TEST_INVENTORY_RECEIPT"):
+                Path(receipt_path).write_text(
+                    json.dumps(
+                        {
+                            "environment": env,
+                            "preview": staged,
+                            "apply": applied,
+                            "repeat": repeated,
+                            "limited": limited,
+                            "denied": denied,
+                        },
+                        indent=2,
+                    )
+                )
+
     async def test_native_ssh_preview_apply_partial_cancel_and_retry(self):
         async with stdio_client(self.params) as (r, w), ClientSession(r, w) as client:
             await client.initialize()
@@ -220,15 +538,14 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(partial["hosts"]["two"]["dark"], 1)
             self.assertEqual(partial["hosts"]["one"]["ok"], 1)
 
-    def test_signed_project_claim_and_replay(self):
+    def approval_policy(self, image):
         approval = str(Path(sysconfig.get_path("scripts")) / "ansible-harness-approval")
         signer = self.root / "reviewer"
         command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(signer))
         state = self.root / "state"
         state.mkdir(mode=0o700)
-        snapshot = self.root / "targets.json"
+        snapshot = self.root / "snapshot.json"
         snapshot.write_text(json.dumps({"group": "managed", "hosts": ["one", "two"]}))
-        image = command("docker", "build", "--target", "current-ssh", "-q", str(ROOT), timeout=360)
         cfg = self.root / "approval.json"
         cfg.write_text(
             json.dumps(
@@ -249,6 +566,11 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             )
         )
         prefix = [approval, "--config", str(cfg)]
+        return cfg, prefix, signer, state
+
+    def test_signed_project_claim_and_replay(self):
+        image = command("docker", "build", "--target", "current-ssh", "-q", str(ROOT), timeout=360)
+        cfg, prefix, signer, state = self.approval_policy(image)
         request = self.root / "request.json"
         plays = json.loads(self.play.read_text())
         protected_paths = [

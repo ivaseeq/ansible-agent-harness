@@ -107,7 +107,15 @@ def main():
     parser.add_argument(
         "--check-inventory", help="Optional separately configured inventory for previews"
     )
+    parser.add_argument(
+        "--targets", help="Operator-owned inventory group configuration for a catalog"
+    )
+    parser.add_argument(
+        "--project-root", help="Optional Ansible project directory to snapshot for inventory runs"
+    )
     args = parser.parse_args()
+    if args.targets and not args.catalog or args.project_root and not args.targets:
+        parser.error("--targets requires --catalog and --project-root requires --targets")
     if args.workspace:
         from .operator import serve_operator
 
@@ -116,9 +124,12 @@ def main():
     if args.inventory or args.check_inventory:
         parser.error("--inventory and --check-inventory require --workspace")
     if args.catalog:
+        from .inventory_runs import InventoryRuns
         from .profiles import run_catalog
 
-        run_catalog(args.catalog)
+        run_catalog(
+            args.catalog, InventoryRuns(args.targets, args.project_root) if args.targets else None
+        )
         return
     try:
         asyncio.run(check_image(args.image))

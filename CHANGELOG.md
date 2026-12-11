@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
+
+- Prepare a catalog environment and run the same image and project snapshot on an operator SSH inventory through stdio. Preview and apply support native flags, isolated SSH identities, inventory groups and optional signed approval.
+- Import a pinned local SSH-capable image into the catalog and begin with an empty target configuration.
+
+## Previous changes
 
 - Add a local stdio MCP lab with environment selection, installed module search and documentation, and argument validation for native Ansible playbooks.
 - Rehearse literal file copies with standard check and diff mode, a single apply, or a separate idempotency test. Verify the resulting bytes and file modes.
