@@ -180,6 +180,8 @@ jobs:
           for profile in current compat; do
             image=$(jq -er --arg profile "$profile" '.[$profile]' "$RUNNER_TEMP/tested-profiles.json")
             [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+            docker run --rm -i --network none --read-only --entrypoint python "$image" -I - \
+              < ci/inspect_runtime.py > "$work/$profile-runtime.json"
             tag="ansible-agent-harness:$RELEASE_VERSION-$profile"
             docker tag "$image" "$tag"
             saved="$RUNNER_TEMP/$profile.docker.tar"
@@ -191,6 +193,7 @@ jobs:
             echo "$profile: tested Docker ID $image, configuration sha256:$config" >> "$GITHUB_STEP_SUMMARY"
             rm "$saved"
           done
+          python3 ci/runner_notices.py "$work/runner-source-notices.tar"
           python3 ci/release_candidate.py "$work" "$RELEASE_VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > "$work/manifest.json"
           cat "$work/manifest.json" >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$work/manifest.json" >> "$GITHUB_STEP_SUMMARY"

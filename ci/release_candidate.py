@@ -30,7 +30,15 @@ def manifest(directory, version, commit, repo):
         "files": {},
         "images": {},
     }
-    names = {wheel, source, "current.oci.tar", "compat.oci.tar"}
+    names = {
+        wheel,
+        source,
+        "current.oci.tar",
+        "compat.oci.tar",
+        "current-runtime.json",
+        "compat-runtime.json",
+        "runner-source-notices.tar",
+    }
     if {p.name for p in directory.iterdir()} - {"manifest.json"} != names:
         raise ValueError("Candidate files differ from the release manifest")
     for name in sorted(names):
