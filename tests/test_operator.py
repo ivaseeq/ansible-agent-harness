@@ -48,7 +48,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             for role in ("writer", "test.reader"):
                 key = self.root / f"{name}-{role}"
                 command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
-                (path / (role + ".pub")).write_bytes(key.with_suffix(".pub").read_bytes())
+                (path / (role + ".pub")).write_bytes(key.with_name(key.name + ".pub").read_bytes())
             target = command(
                 "docker",
                 "run",
