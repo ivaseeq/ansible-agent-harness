@@ -62,3 +62,41 @@ checkout exits with “Lab image has a mismatched source fingerprint.” An olde
 worker that omits the field reports “Lab image has a missing source fingerprint.”
 Rebuild the selected Docker target, inspect its new image ID, and reinstall the
 wheel from the same checkout.
+
+## Run a role from an Ansible project
+
+Prepare the `compat` profile and open [the example project](../examples/project).
+It installs a template, runs a handler and uses `ansible.posix.mount` to update
+a temporary fstab. Assemble the tool arguments from the files with Python.
+
+```python
+from pathlib import Path
+
+root = Path("examples/project")
+arguments = {
+    "profile": "compat",
+    "entrypoint": "site.yml",
+    "files": {
+        path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
+        for path in root.rglob("*") if path.is_file()
+    },
+    "args": ["--tags", "message", "--limit", "lab"],
+    "operation": "test",
+}
+```
+
+Pass this object to the catalog's `run_project` tool. Each call starts a fresh
+controller with a read-only root, private temporary storage and disabled
+networking. The inventory contains the local host `lab`. The test operation runs
+check, apply and repeat in the same container. The report includes phase
+counters, the source revision and the selected image ID. A changed repeat fails
+the test. Choose `preview` for a check-mode run or `apply` for one write.
+
+Project files are UTF-8 text. Paths are relative to the project root. The limit
+is 256 files and 2 MiB in total. The content revision includes every filename,
+its bytes and the entrypoint. Supported options are `--tags`, `--skip-tags` and
+`--limit`, each followed by one argument. A top-level `requirements.yml` can
+declare exact collection versions. The worker checks these against the selected
+profile before running. Additional modules from installed collections work
+through Ansible's normal plugin loader. Roles and plugins execute as code in
+the disposable controller. Supply projects from sources you trust.

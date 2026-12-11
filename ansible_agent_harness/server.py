@@ -11,7 +11,7 @@ import sys
 from collections.abc import Collection
 from importlib.metadata import version
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 
 from mcp import types
 from mcp.server import Server
@@ -20,6 +20,7 @@ from mcp.shared.exceptions import McpError
 
 from .fingerprint import source_fingerprint
 from .lab import run_lab
+from .project import PROPERTIES, run_project
 from .schema import (
     EXECUTABLE_MODULES,
     describe_copy,
@@ -42,6 +43,28 @@ tools = {
     "apply_playbook": "Apply once on a clean local target and verify its state.",
     "test_playbook": "Test idempotency with preview, apply and repeat on the same disposable target.",
 }
+
+
+PROJECT_TOOL = "run_project"
+PROJECT_DESCRIPTION = "Execute an Ansible project in a fresh network-isolated worker."
+
+
+def project_tool():
+    return types.Tool(
+        name=PROJECT_TOOL,
+        description=PROJECT_DESCRIPTION,
+        inputSchema={
+            "type": "object",
+            "properties": dict(PROPERTIES),
+            "required": ["files", "entrypoint", "operation"],
+            "additionalProperties": False,
+        },
+        outputSchema={
+            "type": "object",
+            "required": ["status", "environment_id"],
+            "properties": {"status": {"type": "string"}, "environment_id": {"type": "string"}},
+        },
+    )
 
 
 @server.list_tools()
@@ -98,6 +121,8 @@ async def list_tools():
                 },
             )
         )
+    if os.environ.get("HARNESS_PROJECT_WORKER") == "1":
+        definitions.append(project_tool())
     return definitions
 
 
@@ -258,7 +283,16 @@ def dispatch_one(name, arguments):
 
 @server.call_tool(validate_input=False)
 async def call_tool(name, arguments):
-    data = await asyncio.to_thread(dispatch_one, name, arguments)
+    if name == PROJECT_TOOL and os.environ.get("HARNESS_PROJECT_WORKER") == "1":
+        cancelled = Event()
+        try:
+            data = await asyncio.to_thread(
+                run_project, arguments, environment_info, cancelled.is_set
+            )
+        finally:
+            cancelled.set()
+    else:
+        data = await asyncio.to_thread(dispatch_one, name, arguments)
     data["environment_id"] = os.environ["HARNESS_IMAGE_ID"]
     return types.CallToolResult(
         isError=data["status"] not in {"ok", "valid", "passed"},
@@ -279,7 +313,10 @@ def reject_unknown_tools(mcp_server: Server, registered_names: Collection[str]) 
     mcp_server.request_handlers[types.CallToolRequest] = handle_request
 
 
-reject_unknown_tools(server, tools.keys())
+reject_unknown_tools(
+    server,
+    tools.keys() | ({PROJECT_TOOL} if os.environ.get("HARNESS_PROJECT_WORKER") == "1" else set()),
+)
 
 
 def require_lab():

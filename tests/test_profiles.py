@@ -158,6 +158,34 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(phase["phase"], "apply")
                     self.assertEqual(phase["postcondition"]["expected"], "exact")
                     self.assertNotIn("owner=", json.dumps(result.structuredContent))
+                    directory = ROOT / "examples/project"
+                    files = {
+                        p.relative_to(directory).as_posix(): p.read_text()
+                        for p in directory.rglob("*")
+                        if p.is_file()
+                    }
+                    native_args = {
+                        **args,
+                        "files": files,
+                        "entrypoint": "site.yml",
+                        "operation": "test",
+                        "args": ["--tags", "message", "--limit", "lab"],
+                    }
+                    native = await client.call_tool("run_project", native_args)
+                    if profile == "compat":
+                        self.assertFalse(native.isError, native.structuredContent)
+                        phases = native.structuredContent["phases"]
+                        self.assertEqual(
+                            [item["phase"] for item in phases], ["check", "apply", "repeat"]
+                        )
+                        self.assertEqual([item["counts"]["changed"] for item in phases], [3, 3, 0])
+                        self.assertNotIn("price=", native.model_dump_json())
+                    else:
+                        self.assertTrue(native.isError)
+                        self.assertEqual(
+                            native.structuredContent["errors"][0]["code"],
+                            "collection_version_mismatch",
+                        )
                 self.assertEqual(len(ids), 2)
                 self.assertEqual(len(revisions), 1)
                 mismatch = await client.call_tool("prepare_environment", {"profile": "bad"})

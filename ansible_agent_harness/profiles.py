@@ -12,7 +12,13 @@ from mcp.server.stdio import stdio_server
 
 from .client import docker_local, session
 from .fingerprint import source_fingerprint, verify_source
-from .server import HARNESS_VERSION, protect_stdio_logs, reject_unknown_tools
+from .server import (
+    HARNESS_VERSION,
+    PROJECT_TOOL,
+    project_tool,
+    protect_stdio_logs,
+    reject_unknown_tools,
+)
 from .server import list_tools as lab_tools
 from .server import tools as worker_tools
 
@@ -112,7 +118,7 @@ def serve_catalog(profiles):
                 },
             ),
         ]
-        for tool in await lab_tools():
+        for tool in [*await lab_tools(), project_tool()]:
             tool.inputSchema["properties"]["profile"] = profile_field
             tool.inputSchema["required"].append("profile")
             tool.outputSchema = {
@@ -191,14 +197,18 @@ def serve_catalog(profiles):
             return error("lab_busy")
         try:
             async with worker:
-                async with session(prepared[profile]["environment_id"]) as client:
+                async with session(
+                    prepared[profile]["environment_id"],
+                    project_worker=name == PROJECT_TOOL,
+                    errlog=subprocess.DEVNULL,
+                ) as client:
                     return await client.call_tool(
                         name, {k: v for k, v in arguments.items() if k != "profile"}
                     )
         except Exception:
             return error("environment_unavailable")
 
-    reject_unknown_tools(server, worker_tools.keys() | catalog_tools.keys())
+    reject_unknown_tools(server, worker_tools.keys() | catalog_tools.keys() | {PROJECT_TOOL})
 
     async def run():
         async with stdio_server() as (read, write):

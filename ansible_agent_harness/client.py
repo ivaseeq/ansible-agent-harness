@@ -63,8 +63,10 @@ def docker_command(image: str) -> list[str]:
 
 
 @asynccontextmanager
-async def session(image: str, **stdio_options):
+async def session(image: str, *, project_worker=False, **stdio_options):
     executable, *args = docker_command(image)
+    if project_worker:
+        args[-1:-1] = ["--env", "HARNESS_PROJECT_WORKER=1"]
     params = StdioServerParameters(command=executable, args=args)
     async with stdio_client(params, **stdio_options) as (read, write):
         async with ClientSession(read, write, read_timeout_seconds=timedelta(minutes=4)) as client:

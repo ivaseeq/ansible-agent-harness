@@ -1,0 +1,16 @@
+- name: Render message
+  ansible.builtin.template:
+    src: message.j2
+    dest: /tmp/harness-message.txt
+    mode: "0600"
+  notify: Record update
+
+- name: Declare a fixture mount in a temporary fstab
+  ansible.posix.mount:
+    path: /mnt/example
+    src: tmpfs
+    fstype: tmpfs
+    opts: size=1m
+    state: present
+    fstab: /tmp/harness-fstab
+    backup: false
