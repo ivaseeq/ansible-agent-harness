@@ -208,7 +208,14 @@ def prepare(module):
         raise PreparationError(
             "Use a project name of 1–64 ASCII letters, digits, underscores or hyphens."
         )
-    account = pwd.getpwuid(os.getuid())
+    account = pwd.getpwuid(os.geteuid())
+    expected = module.params["expected_user"]
+    if (expected and expected != account.pw_name) or os.environ.get(
+        "SUDO_UID", str(account.pw_uid)
+    ) != str(account.pw_uid):
+        raise PreparationError(
+            "Prepare the environment as the SSH login user without privilege escalation."
+        )
     cache = Path(account.pw_dir) / ".ansible-harness-venvs"
     root = cache / project
     requirements = module.params["requirements"]
@@ -244,6 +251,7 @@ def main():
     module = AnsibleModule(
         argument_spec={
             "project": {"type": "str", "required": True},
+            "expected_user": {"type": "str"},
             "requirements": {"type": "str", "required": True, "no_log": True},
             "bootstrap_url": {"type": "str", "required": True, "no_log": True},
         },

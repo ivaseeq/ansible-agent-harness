@@ -41,6 +41,11 @@ def main(dist):
         archive.extractfile(f"{root}/PKG-INFO") as metadata,
         archive.extractfile(f"{root}/LICENSE") as license_file,
     ):
+        for p in members:
+            name = f"{root}/ansible_agent_harness/roles/harness_remote_venv/{p.relative_to(role).as_posix()}"
+            with archive.extractfile(name) as member:
+                if member.read() != p.read_bytes():
+                    raise SystemExit(f"Source archive role differs: {name}")
         check_license(sdist.name, metadata.read(), license_file.read(), source_license)
     print(f"GPL-3.0-or-later metadata and LICENSE verified in {wheel.name} and {sdist.name}.")
 
