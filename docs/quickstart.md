@@ -55,3 +55,10 @@ Use the text of [`examples/copy.yml`](../examples/copy.yml) as the `playbook` va
 Expect `status: valid` and a `revision`. Send the same arguments to `preview_playbook` and check for a passing `check` phase with a passing `absent` postcondition. Add `"include_diff": true` when you want the native diff for this example and are comfortable exposing the fixture content to your client. For a one-time write on a clean lab target, call `apply_playbook` and look for the passing `exact` postcondition. Call `test_playbook` separately to test idempotency.
 
 [MCP API and troubleshooting](api.md)
+
+The fixed-image launcher compares the worker's Python source fingerprint with
+the installed wheel before starting the MCP server. A worker from an older
+checkout exits with “Lab image has a mismatched source fingerprint.” An older
+worker that omits the field reports “Lab image has a missing source fingerprint.”
+Rebuild the selected Docker target, inspect its new image ID, and reinstall the
+wheel from the same checkout.

@@ -18,9 +18,9 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import McpError
 
+from .fingerprint import source_fingerprint
 from .lab import run_lab
 from .schema import (
-    BLOCKED_MODULES,
     EXECUTABLE_MODULES,
     describe_copy,
     installed_doc,
@@ -29,29 +29,6 @@ from .schema import (
 )
 
 HARNESS_VERSION = version("ansible-agent-harness")
-# Source fingerprint: SHA-256 of relative path + b"\0" + content for every .py
-# file in the installed package. Tests compare this against the working tree to
-# detect stale images. Renaming a file changes the fingerprint.
-import hashlib as _hashlib
-_PKG = Path(__file__).resolve().parent
-
-def source_fingerprint(pkg_dir=None):
-    """SHA-256 of relative path + content for every .py file in pkg_dir.
-    
-    pkg_dir defaults to the installed package directory. Pass a different
-    directory (e.g. working tree) to compare fingerprints.
-    """
-    if pkg_dir is None:
-        pkg_dir = _PKG
-    else:
-        pkg_dir = Path(pkg_dir)
-    return _hashlib.sha256(
-        b"".join(
-            str(p.relative_to(pkg_dir)).encode() + b"\0" + p.read_bytes()
-            for p in sorted(pkg_dir.rglob("*.py"), key=lambda p: str(p.relative_to(pkg_dir)))
-        )
-    ).hexdigest()
-
 _SOURCE_FINGERPRINT = source_fingerprint()
 server = Server("ansible-agent-harness", version=HARNESS_VERSION)
 busy = Lock()

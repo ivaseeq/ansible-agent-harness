@@ -8,7 +8,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from ansible_agent_harness.schema import COPY_MODULE, _installed_copy, describe_copy, validate_playbook
+from ansible_agent_harness.schema import (
+    COPY_MODULE,
+    _installed_copy,
+    describe_copy,
+    validate_playbook,
+)
 
 
 def copy_task(dest="example.conf", content="value\n", mode="0640"):
@@ -125,7 +130,10 @@ class CopySchemaTest(unittest.TestCase):
                 [dict(playbook(copy_task())[0], vars={"sensitive-key": "private"})],
                 "unsupported_play_field",
             ),
-            (playbook({"ansible.builtin.debug": {"msg": "private"}}), "module_not_executable_in_lab"),
+            (
+                playbook({"ansible.builtin.debug": {"msg": "private"}}),
+                "module_not_executable_in_lab",
+            ),
             (playbook(dict(copy_task(), delegate_to="private")), "invalid_task"),
             (playbook({COPY_MODULE: "private"}), "invalid_arguments"),
             (playbook({COPY_MODULE: {"dest": "dest", "content": ""}}), "missing_argument"),
@@ -184,7 +192,9 @@ class CopySchemaTest(unittest.TestCase):
 
     def test_revision_uses_canonical_file_specs_and_preserves_task_order(self):
         task = copy_task("a.conf")
-        expected = sha256(b'[{"content":"value\\n","dest":"a.conf","mode":"0640","type":"copy"}]').hexdigest()
+        expected = sha256(
+            b'[{"content":"value\\n","dest":"a.conf","mode":"0640","type":"copy"}]'
+        ).hexdigest()
         self.assertEqual(validate_playbook(playbook(task))["revision"], expected)
         reordered_arguments = {COPY_MODULE: dict(reversed(list(task[COPY_MODULE].items())))}
         reordered_play = [dict(tasks=[reordered_arguments], gather_facts=False, hosts="lab")]
