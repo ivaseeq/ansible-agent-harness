@@ -1,6 +1,6 @@
 # ADR 004 — Package namespace: `harness` vs `ansible_agent_harness`
 
-**Proposed · 11 December 2026.** Rename the top-level Python module from `harness` to `ansible_agent_harness` before publication. The generic name occupies a global namespace and will conflict in any environment that has another package called `harness`.
+**Accepted · 11 December 2026.** Renamed the top-level Python module from `harness` to `ansible_agent_harness`. Executed in `0d3312f`.
 
 ## Context
 
@@ -64,7 +64,7 @@ These can be converted to relative imports (`from .playbook import ...`) as part
 - `.github/workflows/ci.yml`: `ruff check harness tests`
 
 **Documentation (code references, not user-facing):**
-- `docs/adr-001-mcp-stack.md`: references `../harness/lab.py`, `../harness/schema.py`, `../harness/server.py`, `../harness/client.py`, `../harness/profiles.py`
+- `docs/adr-001-mcp-stack.md`: references `../ansible_agent_harness/lab.py`, `../ansible_agent_harness/schema.py`, `../ansible_agent_harness/server.py`, `../ansible_agent_harness/client.py`, `../ansible_agent_harness/profiles.py`
 - `docs/adr-002-local-component-precedents.md`: may reference harness files
 - `docs/audit/source-notice-bundle.md`: references `harness` directory
 

@@ -17,7 +17,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness.playbook import MAX_PLAYBOOK_BYTES, load_playbook
+from .playbook import MAX_PLAYBOOK_BYTES, load_playbook
 
 NAMESPACE = "ansible-harness-approval-v1"
 LEDGER = "approvals.sqlite3"

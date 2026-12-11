@@ -90,7 +90,7 @@ def main():
     source.add_argument("--catalog", help="Path to the operator's trusted environment catalog")
     args = parser.parse_args()
     if args.catalog:
-        from harness.profiles import run_catalog
+        from .profiles import run_catalog
 
         run_catalog(args.catalog)
         return

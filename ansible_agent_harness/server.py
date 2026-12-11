@@ -18,8 +18,8 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import McpError
 
-from harness.lab import run_lab
-from harness.schema import describe_copy, installed_doc, installed_module_index, validate_playbook
+from .lab import run_lab
+from .schema import describe_copy, installed_doc, installed_module_index, validate_playbook
 
 HARNESS_VERSION = version("ansible-agent-harness")
 server = Server("ansible-agent-harness", version=HARNESS_VERSION)

@@ -24,7 +24,7 @@ def playbook(**overrides):
 @unittest.skipUnless(IMAGE, "Set HARNESS_TEST_IMAGE to a pinned local image ID")
 class StdioTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        from harness.client import session
+        from ansible_agent_harness.client import session
 
         self.assertRegex(IMAGE, r"\Asha256:[0-9a-f]{64}\Z")
         self.session = session
@@ -124,7 +124,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
-        from harness.client import docker_command, docker_local
+        from ansible_agent_harness.client import docker_command, docker_local
 
         name = f"ansible-harness-test-{uuid4().hex}"
         executable, *args = docker_command(IMAGE)

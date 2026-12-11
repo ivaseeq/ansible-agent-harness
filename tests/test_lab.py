@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness.lab import _PhaseEvents, run_lab
+from ansible_agent_harness.lab import _PhaseEvents, run_lab
 
 
 def task_event(kind="runner_on_ok", name="copy-1", host="lab"):

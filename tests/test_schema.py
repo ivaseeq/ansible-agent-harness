@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from harness.schema import COPY_MODULE, _installed_copy, describe_copy, validate_playbook
+from ansible_agent_harness.schema import COPY_MODULE, _installed_copy, describe_copy, validate_playbook
 
 
 def copy_task(dest="example.conf", content="value\n", mode="0640"):
@@ -88,7 +88,7 @@ class CopySchemaTest(unittest.TestCase):
         _installed_copy.cache_clear()
         self.addCleanup(_installed_copy.cache_clear)
         failed = subprocess.CalledProcessError(1, ["ansible-doc"], stderr=b"private diagnostics")
-        with patch("harness.schema.subprocess.run", side_effect=failed):
+        with patch("ansible_agent_harness.schema.subprocess.run", side_effect=failed):
             description = describe_copy()
             validation = validate_playbook(playbook(copy_task()))
         self.assertEqual(description["status"], "error")

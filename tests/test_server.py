@@ -3,7 +3,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from harness import server
+from ansible_agent_harness import server
 
 
 class CancellationTest(unittest.IsolatedAsyncioTestCase):

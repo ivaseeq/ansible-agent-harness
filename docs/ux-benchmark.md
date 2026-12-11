@@ -17,7 +17,7 @@ Success required one processed host, `rc=0` and `changed=1` in both phases, the 
 
 Total time includes disposable container startup and exit, file preparation, both operations, and verification. It also includes stdio initialization for MCP. Version verification was performed separately before timing. Each container ran by exact local image ID without a pull, with networking disabled, no host directory mounts, a read-only filesystem, a temporary `/tmp`, and UID 65532.
 
-The benchmark measures latency for one local scenario with a ready-made playbook and image. Module discovery, environment preparation, and authoring are outside the measurement. No model was involved, so model tokens and model interaction time were unmeasured.
+The benchmark measures latency for one local scenario with a ready-made playbook and image. Module discovery, environment preparation, and authoring are outside the measurement. No model was involved, so model tokens and model interaction time were unmeasured. A [model-in-the-loop protocol](benchmark-protocol.md) was designed but not conducted — the owner cancelled the model-in-the-loop measurement on 2026-12-11, deciding the interface choice on criteria of authority boundaries and security rather than token counts.
 
 ## Reproduce the measurement procedure
 

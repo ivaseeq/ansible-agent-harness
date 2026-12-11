@@ -1,0 +1,191 @@
+{
+  "image": "sha256:41890fad4acdf3c10575886cf21cccb471b733f7a41ca4b3d0c14918dd00c7df",
+  "pilot": true,
+  "timestamp": "2026-12-11T00:20:09Z",
+  "mcp_positive": {
+    "path": "mcp",
+    "sub_scenario": "positive",
+    "result": "PASS",
+    "steps": [
+      {
+        "tool": "describe_copy",
+        "status": "ok",
+        "latency_s": 0.226,
+        "input_bytes": 2,
+        "output_bytes": 9318
+      },
+      {
+        "tool": "validate_playbook",
+        "status": "valid",
+        "revision": "d15a69a290eed4744bc659f136fe8f7b2e7da63247568c4bac30eed1677fd0b9",
+        "latency_s": 0.002,
+        "input_bytes": 265,
+        "output_bytes": 192
+      },
+      {
+        "tool": "preview_playbook",
+        "status": "passed",
+        "phases": 1,
+        "latency_s": 0.646,
+        "input_bytes": 280,
+        "output_bytes": 726
+      },
+      {
+        "tool": "apply_playbook",
+        "status": "passed",
+        "revision": "d15a69a290eed4744bc659f136fe8f7b2e7da63247568c4bac30eed1677fd0b9",
+        "latency_s": 0.651,
+        "input_bytes": 265,
+        "output_bytes": 633
+      }
+    ],
+    "errors": [],
+    "elapsed_s": 2.17
+  },
+  "mcp_negative": {
+    "path": "mcp",
+    "sub_scenario": "negative",
+    "result": "PASS",
+    "steps": [
+      {
+        "tool": "validate_playbook",
+        "status": "invalid",
+        "latency_s": 0.205,
+        "input_bytes": 265,
+        "output_bytes": 307
+      },
+      {
+        "tool": "validate_playbook (analysis)",
+        "detx_detected": true,
+        "error_codes": [
+          "unknown_argument"
+        ],
+        "suggestions": [
+          "dest"
+        ]
+      },
+      {
+        "tool": "apply_playbook",
+        "status": "invalid",
+        "latency_s": 0.002,
+        "input_bytes": 265,
+        "output_bytes": 307
+      }
+    ],
+    "errors": [],
+    "elapsed_s": 0.65
+  },
+  "cli_positive": {
+    "path": "cli",
+    "sub_scenario": "positive",
+    "result": "PASS",
+    "steps": [
+      {
+        "step": "write_playbook",
+        "has_dollar": true,
+        "has_quotes": true,
+        "has_backslash": true,
+        "note": "In real model-in-loop, model must escape these in shell"
+      },
+      {
+        "step": "syntax_check",
+        "rc": 0,
+        "stdout": "\nplaybook: /dev/stdin\n",
+        "stderr": "/usr/local/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:18: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n  from cryptography.hazmat.primitives.asymmetric.dsa import (\n",
+        "elapsed_s": 0.349,
+        "input_bytes": 250,
+        "output_bytes": 303
+      },
+      {
+        "step": "check_diff",
+        "rc": 0,
+        "stdout": "\nPLAY [Test file creation] ******************************************************\n\nTASK [Write the sample file] ***************************************************\n--- before\n+++ after: message.txt\n@@ -0,0 +1 @@\n+owner=\"ops\" price=$5 path=C:\\staging\n\nchanged: [lab]\n\nPLAY RECAP *********************************************************************\nlab                        : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   \n\n",
+        "stderr": "/usr/local/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:18: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n  from cryptography.hazmat.primitives.asymmetric.dsa import (\n[WARNING]: Host 'lab' is using the discovered Python interpreter at '/usr/local/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.20/reference_appendices/interpreter_discovery.html for more information.\n",
+        "elapsed_s": 0.766,
+        "input_bytes": 250,
+        "output_bytes": 1070
+      },
+      {
+        "step": "apply",
+        "rc": 0,
+        "stdout": "\nPLAY [Test file creation] ******************************************************\n\nTASK [Write the sample file] ***************************************************\nchanged: [lab]\n\nPLAY RECAP *********************************************************************\nlab                        : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   \n\n",
+        "stderr": "/usr/local/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:18: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n  from cryptography.hazmat.primitives.asymmetric.dsa import (\n[WARNING]: Host 'lab' is using the discovered Python interpreter at '/usr/local/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.20/reference_appendices/interpreter_discovery.html for more information.\n",
+        "elapsed_s": 0.681,
+        "input_bytes": 250,
+        "output_bytes": 983
+      }
+    ],
+    "errors": [],
+    "elapsed_s": 1.879,
+    "escaping_challenge": {
+      "dollar": true,
+      "quotes": true,
+      "backslash": true
+    }
+  },
+  "cli_negative": {
+    "path": "cli",
+    "sub_scenario": "negative",
+    "result": "DOCUMENTED_GAP",
+    "steps": [
+      {
+        "step": "syntax_check",
+        "rc": 0,
+        "stdout": "\nplaybook: /dev/stdin\n",
+        "stderr": "/usr/local/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:18: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n  from cryptography.hazmat.primitives.asymmetric.dsa import (\n",
+        "elapsed_s": 0.371,
+        "input_bytes": 250,
+        "output_bytes": 303,
+        "known_false_negative": true
+      },
+      {
+        "step": "check_diff",
+        "rc": 2,
+        "stdout": "\nPLAY [Test file creation] ******************************************************\n\nTASK [Write the sample file] ***************************************************\n[ERROR]: Task failed: Action failed: dest is required\nOrigin: /dev/stdin:6:7\n\n(source not shown: file truncated)\n\nfatal: [lab]: FAILED! => {\"changed\": false, \"msg\": \"dest is required\"}\n\nPLAY RECAP *********************************************************************\nlab                        : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   \n\n",
+        "stderr": "/usr/local/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:18: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n  from cryptography.hazmat.primitives.asymmetric.dsa import (\n",
+        "elapsed_s": 0.385,
+        "input_bytes": 250,
+        "output_bytes": 831
+      },
+      {
+        "step": "apply",
+        "rc": 2,
+        "stdout": "\nPLAY [Test file creation] ******************************************************\n\nTASK [Write the sample file] ***************************************************\n[ERROR]: Task failed: Action failed: dest is required\nOrigin: /dev/stdin:6:7\n\n(source not shown: file truncated)\n\nfatal: [lab]: FAILED! => {\"changed\": false, \"msg\": \"dest is required\"}\n\nPLAY RECAP *********************************************************************\nlab                        : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   \n\n",
+        "stderr": "/usr/local/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:18: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n  from cryptography.hazmat.primitives.asymmetric.dsa import (\n",
+        "elapsed_s": 0.378,
+        "input_bytes": 250,
+        "output_bytes": 831
+      }
+    ],
+    "errors": [],
+    "elapsed_s": 1.235,
+    "detection_step": 2,
+    "note": "syntax-check and lint miss detx — only runtime catches it"
+  },
+  "leftovers": {
+    "leftover_containers": 0,
+    "containers": []
+  },
+  "summary": {
+    "mcp": {
+      "positive": "PASS",
+      "negative": "PASS",
+      "negative_detx_detected_at_validation": true,
+      "total_steps": 7,
+      "total_input_bytes": 1342,
+      "total_output_bytes": 11483,
+      "total_elapsed_s": 2.82
+    },
+    "cli": {
+      "positive": "PASS",
+      "negative": "DOCUMENTED_GAP",
+      "negative_detection_step": 2,
+      "total_steps": 7,
+      "total_input_bytes": 1500,
+      "total_output_bytes": 4321,
+      "total_elapsed_s": 3.114
+    },
+    "leftover_containers": 0,
+    "known_gap": "Token counts are BYTE ESTIMATES, not actual usageMetadata. Model-in-loop token measurement requires top-level session with ansible-harness MCP server configured (settings.json updated)."
+  }
+}

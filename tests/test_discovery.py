@@ -16,7 +16,7 @@ COMMAND = "ansible.builtin.command"
 class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
     @asynccontextmanager
     async def client(self):
-        from harness.client import session
+        from ansible_agent_harness.client import session
 
         self.assertRegex(IMAGE, r"\Asha256:[0-9a-f]{64}\Z")
         with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stderr:

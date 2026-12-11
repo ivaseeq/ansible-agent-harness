@@ -10,10 +10,10 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from harness.client import docker_local, session
-from harness.server import HARNESS_VERSION, protect_stdio_logs, reject_unknown_tools
-from harness.server import list_tools as lab_tools
-from harness.server import tools as worker_tools
+from .client import docker_local, session
+from .server import HARNESS_VERSION, protect_stdio_logs, reject_unknown_tools
+from .server import list_tools as lab_tools
+from .server import tools as worker_tools
 
 VERSION_FIELDS = ("python", "ansible_core", "ansible_runner", "collections")
 PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")

@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import approval
+from ansible_agent_harness import approval
 
 
 class ApprovalTest(unittest.TestCase):

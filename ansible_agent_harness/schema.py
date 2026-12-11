@@ -11,7 +11,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harness.playbook import load_playbook
+from .playbook import load_playbook
 
 COPY_MODULE = "ansible.builtin.copy"
 COPY_ARGUMENTS = {"dest": "path", "content": "str", "mode": "raw"}

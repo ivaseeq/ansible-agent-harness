@@ -16,12 +16,12 @@ dependencies = ["ansible-core>=2.19,<2.21", "ansible-runner==2.4.3", "mcp==1.30.
 build = ["setuptools==84.1.0", "wheel"]
 
 [project.scripts]
-ansible-harness = "harness.server:main"
-ansible-harness-stdio = "harness.client:main"
-ansible-harness-approval = "harness.approval:main"
+ansible-harness = "ansible_agent_harness.server:main"
+ansible-harness-stdio = "ansible_agent_harness.client:main"
+ansible-harness-approval = "ansible_agent_harness.approval:main"
 
 [tool.setuptools]
-packages = ["harness"]
+packages = ["ansible_agent_harness"]
 
 [tool.ruff]
 line-length = 100

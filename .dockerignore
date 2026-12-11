@@ -3,6 +3,6 @@
 !README.md
 !LICENSE
 !requirements.lock
-!harness
-!harness/*.py
-harness/__pycache__
+!ansible_agent_harness
+!ansible_agent_harness/*.py
+ansible_agent_harness/__pycache__
