@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Accept dotted SSH logins for operator inventory targets.
+
 ## 0.1.2
 
 - Add an optional Ansible role for per-project Python dependencies on SSH nodes, with check-mode reporting, private generations, pip mirror support and atomic activation.

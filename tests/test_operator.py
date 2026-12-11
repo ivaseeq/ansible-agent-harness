@@ -45,7 +45,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             path = self.root / name
             path.mkdir()
             command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path / "host"))
-            for role in ("writer", "reader"):
+            for role in ("writer", "test.reader"):
                 key = self.root / f"{name}-{role}"
                 command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
                 (path / (role + ".pub")).write_bytes(key.with_suffix(".pub").read_bytes())
@@ -91,7 +91,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 ),
             }
         self.inventories = {}
-        for role in ("writer", "reader"):
+        for role in ("writer", "test.reader"):
             inventory = self.root / f"{role}.json"
             inventory.write_text(
                 json.dumps(
@@ -137,7 +137,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 "--inventory",
                 str(self.inventories["writer"]),
                 "--check-inventory",
-                str(self.inventories["reader"]),
+                str(self.inventories["test.reader"]),
             ],
         )
 
@@ -187,7 +187,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             },
         ]
         fingerprints = {}
-        for user in ("reader", "writer"):
+        for user in ("test.reader", "writer"):
             fingerprints[user] = [
                 command("ssh-keygen", "-lf", str(self.root / f"{h}-{user}.pub")).split()[1]
                 for h in ("one", "two")
@@ -202,12 +202,12 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             {
                 "ansible.builtin.assert": {
                     "that": [
-                        "remote_user.stdout == ('reader' if ansible_check_mode else 'writer')",
+                        "remote_user.stdout == ('test.reader' if ansible_check_mode else 'writer')",
                         "lookup('pipe', 'for f in /tmp/credentials/key-*; do ssh-keygen -lf $f | cut -d\" \" -f2; done').split() | difference(reader_ids if ansible_check_mode else writer_ids) | length == 0",
                     ]
                 },
                 "vars": {
-                    "reader_ids": fingerprints["reader"],
+                    "reader_ids": fingerprints["test.reader"],
                     "writer_ids": fingerprints["writer"],
                 },
             },
@@ -245,7 +245,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             "known_hosts": str(self.root / "known"),
             "group": "fleet",
         }
-        for mode, user in [("preview", "reader"), ("apply", "writer")]:
+        for mode, user in [("preview", "test.reader"), ("apply", "writer")]:
             config[mode] = {
                 "user": user,
                 "key": {h: str(self.root / f"{h}-{user}") for h in native},
@@ -318,6 +318,24 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 ),
             )
             self.assertIn("unknown_inventory_target", str(await call(step, preview, success=False)))
+            for login in (
+                "",
+                ".user",
+                "-option",
+                "user name",
+                "user@host",
+                "a/b",
+                "x\ny",
+                "a" * 65,
+                "test.reader",
+            ):
+                with self.subTest(apply_login=login):
+                    bad = {**config, "apply": {**config["apply"], "user": login}}
+                    targetfile.write_text(json.dumps({"fleet": bad}))
+                    rejected = await call(step, preview, success=False)
+                    self.assertEqual(
+                        rejected["errors"][0]["code"], "invalid_inventory_request_or_configuration"
+                    )
             targetfile.write_text(json.dumps(targets))
             await call(step, {**preview, "hosts": ["other"]}, success=False)
             staged = await call(step, preview)
@@ -594,7 +612,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 "apply_inventory_project", {"execution_id": initial["execution_id"]}, ok=False
             )
             for c in self.containers.values():
-                for user in ("writer", "reader"):
+                for user in ("writer", "test.reader"):
                     remote(c, "test", "!", "-e", f"/home/{user}/.ansible-harness-venvs")
             applied = await authorize_apply(initial)
             self.assertTrue(all(v["changed"] == 2 for v in applied["hosts"].values()))
@@ -641,7 +659,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 observations[h] = actual(c)
                 self.assertEqual(observations[h]["version"], "1.16.0")
                 self.assertNotEqual(remote(c, "readlink", root + "/current"), generations[h])
-                remote(c, "test", "!", "-e", "/home/reader/.ansible-harness-venvs")
+                remote(c, "test", "!", "-e", "/home/test.reader/.ansible-harness-venvs")
             alt_play = {
                 **play,
                 "vars": {**play["vars"], "harness_venv_project": "other-project"},
@@ -804,7 +822,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                         "network": self.network,
                         "known_hosts": str(self.root / "known"),
                         "inventory": str(self.inventories["writer"]),
-                        "check_inventory": str(self.inventories["reader"]),
+                        "check_inventory": str(self.inventories["test.reader"]),
                     },
                 }
             )
@@ -852,7 +870,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         signed = json.loads(statement.read_text())["request"]
         self.assertEqual(signed["project"], project)
         self.assertEqual(signed["selected_endpoints"]["one"]["apply_user"], "writer")
-        self.assertEqual(signed["selected_endpoints"]["one"]["preview_user"], "reader")
+        self.assertEqual(signed["selected_endpoints"]["one"]["preview_user"], "test.reader")
         command(
             "ssh-keygen",
             "-Y",
