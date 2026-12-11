@@ -42,12 +42,13 @@ The MCP SDK client connects over stdio. The lab runs file operations with Ansibl
 
 ## Reproduce the local checks
 
-From the repository root, [install the launcher](quickstart.md#install-the-stdio-launcher) and [build the fixed image](quickstart.md#connect-with-a-fixed-image). The acceptance run must rebuild the image from the current working tree before testing — otherwise tests may execute against stale code from an earlier build. The server's `environment_info.source_fingerprint` is the SHA-256 of all installed `.py` files; a mismatch between the working tree and the image fingerprint means the image must be rebuilt. The approval tests also require `/usr/bin/ssh-keygen`. Profile builds use pinned dependencies from operator-configured sources. Ansible test execution runs without network access.
+From the repository root, [install the launcher](quickstart.md#install-the-stdio-launcher). The acceptance run must rebuild the image from the current working tree before testing — otherwise fixed-image tests may execute against stale code from an earlier build. The `test_source_fingerprint_matches_working_tree` test catches this by comparing the installed package against the working tree. In catalog mode the image is built from the current context during the test and is fresh by construction. The approval tests also require `/usr/bin/ssh-keygen`. Profile builds use pinned dependencies from operator-configured sources. Ansible test execution runs without network access.
 
 ```sh
-HARNESS_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' ansible-agent-harness:local)" &&
-  HARNESS_TEST_IMAGE="$HARNESS_TEST_IMAGE" HARNESS_TEST_PROFILES=1 \
-  .venv/bin/python -m unittest discover -s tests -v
+docker build --target current --tag ansible-agent-harness:local .
+export HARNESS_TEST_IMAGE=$(docker image inspect --format '{{.Id}}' ansible-agent-harness:local)
+export HARNESS_TEST_PROFILES=1
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
 The fixed-image and CLI tests skip without `HARNESS_TEST_IMAGE`. The profile tests skip without `HARNESS_TEST_PROFILES=1`.

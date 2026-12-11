@@ -373,3 +373,4 @@ def validate_playbook(playbook: object) -> dict:
 
     canonical = json.dumps(validated_tasks, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return {"status": "valid", "tasks": validated_tasks, "revision": sha256(canonical).hexdigest()}
+# demo stale

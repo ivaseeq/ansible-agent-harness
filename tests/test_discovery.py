@@ -188,3 +188,21 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(info["source_fingerprint"]), 64, "source_fingerprint must be SHA-256")
             self.assertIn("executable_modules", info)
             self.assertIn("ansible.builtin.command", info["executable_modules"])
+
+    async def test_source_fingerprint_matches_working_tree(self):
+        """Fail if the image's code differs from the working tree."""
+        from pathlib import Path
+        from ansible_agent_harness.server import source_fingerprint
+
+        worktree = Path(__file__).resolve().parents[1] / "ansible_agent_harness"
+        local_fp = source_fingerprint(str(worktree))
+        async with self.client() as client:
+            info = (await client.call_tool("environment_info")).structuredContent
+            image_fp = info["source_fingerprint"]
+            self.assertEqual(
+                local_fp, image_fp,
+                f"Stale image detected. Rebuild with:\n"
+                f"  docker build --target current --tag ansible-agent-harness:local .\n"
+                f"  working tree: {local_fp}\n"
+                f"  image:        {image_fp}",
+            )

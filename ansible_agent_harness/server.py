@@ -29,16 +29,30 @@ from .schema import (
 )
 
 HARNESS_VERSION = version("ansible-agent-harness")
-# Source fingerprint: SHA-256 of all .py files in the installed package, used
-# by tests to detect stale images (code in image ≠ code in working tree).
+# Source fingerprint: SHA-256 of relative path + b"\0" + content for every .py
+# file in the installed package. Tests compare this against the working tree to
+# detect stale images. Renaming a file changes the fingerprint.
 import hashlib as _hashlib
 _PKG = Path(__file__).resolve().parent
-_SOURCE_FINGERPRINT = _hashlib.sha256(
-    b"".join(
-        sorted(p.read_bytes() for p in _PKG.rglob("*.py") if p.name != "__pycache__")
-    )
-).hexdigest()
-del _hashlib, _PKG
+
+def source_fingerprint(pkg_dir=None):
+    """SHA-256 of relative path + content for every .py file in pkg_dir.
+    
+    pkg_dir defaults to the installed package directory. Pass a different
+    directory (e.g. working tree) to compare fingerprints.
+    """
+    if pkg_dir is None:
+        pkg_dir = _PKG
+    else:
+        pkg_dir = Path(pkg_dir)
+    return _hashlib.sha256(
+        b"".join(
+            str(p.relative_to(pkg_dir)).encode() + b"\0" + p.read_bytes()
+            for p in sorted(pkg_dir.rglob("*.py"), key=lambda p: str(p.relative_to(pkg_dir)))
+        )
+    ).hexdigest()
+
+_SOURCE_FINGERPRINT = source_fingerprint()
 server = Server("ansible-agent-harness", version=HARNESS_VERSION)
 busy = Lock()
 tools = {
