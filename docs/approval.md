@@ -61,3 +61,32 @@ After a failure before commit, a still-valid decision can be submitted again. Af
 ```
 
 The unit tests use temporary Ed25519 keys, OpenSSH, and a temporary SQLite database. They substitute controlled responses from the lab client. The E2E suite also runs the stdio retest with a pinned local image. Review independence, protected CI permissions, package delivery, and ledger durability depend on the operator's deployment. [CI checks and commands](ci.md)
+
+## Optional approval for operator projects
+
+The workspace launcher runs directly with the operator's normal permissions.
+For a separately approved job, use the approval CLI and a private ledger.
+Use the same configuration fields as above and replace `image` with
+`"operator":{"inventory":"/absolute/apply.yml","check_inventory":"/absolute/preview.yml"}`.
+Supply self-contained, static Ansible inventories. The supervisor saves the
+contents of each inventory for its run and binds both byte digests in the
+review statement. File references in inventory variables should be absolute.
+
+Stage a JSON request with `files` (project-relative paths mapped to UTF-8 file
+contents), `entrypoint`, `args` (individual CLI tokens) and `hosts` (aliases in
+the operator's target snapshot). Staging previews the project as the preview
+account. Review and sign the resulting statement using the existing
+`stage`, `review` and `register` commands. The statement contains the exact
+project, arguments, requested hosts, inventory digests and runtime identifier.
+
+Run `ansible-harness-approval --config policy.json execute REQUEST_ID` to
+apply the approved project. A committed SQLite claim precedes execution.
+A repeated delivery returns the recorded receipt. An interrupted execution
+with a claim and no receipt requires checking the actual hosts before issuing
+a fresh approval. Failed and partial recaps are retained.
+
+The operator reviews trusted Ansible code, including delegation and connection
+settings. The selected aliases become the native host limit. Project code
+and installed plugins execute with the chosen account's privileges. The
+ledger records the decision and the run; OS and SSH configuration determine
+what that account can access.
