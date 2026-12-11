@@ -28,6 +28,7 @@ from .playbook import MAX_PLAYBOOK_BYTES
 from .project import PROPERTIES, project_args, project_revision, requirements_match
 
 ALIAS = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}")
+SSH_LOGIN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 NAMES = {"list_inventory_targets", "preview_inventory_project", "apply_inventory_project"}
 
 
@@ -151,7 +152,7 @@ def trusted_runtime(config, image):
     identities = {}
     for mode, field in (("preview", "check_inventory"), ("apply", "inventory")):
         access = config[mode]
-        if set(access) != {"user", "key"} or not ALIAS.fullmatch(access["user"]):
+        if set(access) != {"user", "key"} or not SSH_LOGIN.fullmatch(access["user"]):
             raise ValueError("Invalid target SSH identity.")
         keys = access["key"]
         keys = keys if isinstance(keys, dict) else dict.fromkeys(hosts, keys)
