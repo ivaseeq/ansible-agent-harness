@@ -139,17 +139,24 @@ def review_targets(policy, names):
     return result
 
 
-def run_snapshot(policy, project, *, preview, native_limit=False, require_all=True):
+def run_snapshot(
+    policy, project, *, preview, native_limit=False, require_all=True, execution_hosts=None
+):
     inputs = policy.inventories
     field = "check_inventory" if preview else "inventory"
     group, hosts = host_variables(inputs[field])
     if not set(project["hosts"]) <= hosts.keys():
         raise ApprovalError("The selected hosts must exist in both inventories.")
     selected = {h: dict(hosts[h]) for h in project["hosts"]}
+    permitted = set(selected) if execution_hosts is None else set(execution_hosts)
+    if not permitted or not permitted <= selected.keys():
+        raise ApprovalError("Invalid preview host set.")
     keys = {}
-    for i, (host, variables) in enumerate(selected.items()):
-        name = f"key-{i}"
-        keys[name] = inputs[field + "/" + host].decode()
+    for host, variables in selected.items():
+        name = "unavailable"
+        if host in permitted:
+            name = f"key-{len(keys)}"
+            keys[name] = inputs[field + "/" + host].decode()
         variables.update(
             ansible_ssh_private_key_file="/tmp/credentials/" + name,
             ansible_ssh_common_args=f"-o HostKeyAlias={host} -o UserKnownHostsFile=/tmp/credentials/known_hosts "
@@ -187,7 +194,7 @@ def run_snapshot(policy, project, *, preview, native_limit=False, require_all=Tr
         )
         try:
             async with asyncio.timeout(240):
-                process.stdin.write(canonical(payload))
+                process.stdin.write(json.dumps(payload).encode())
                 await process.stdin.drain()
                 process.stdin.close()
                 output = bytearray()
@@ -205,7 +212,7 @@ def run_snapshot(policy, project, *, preview, native_limit=False, require_all=Tr
 
     report = asyncio.run(collect())
     raw = report["hosts"]
-    if not isinstance(raw, dict) or set(raw) - selected.keys():
+    if not isinstance(raw, dict) or set(raw) - permitted:
         raise ApprovalError("Unexpected SSH host in the worker recap.")
     for counters in raw.values():
         if set(counters) != set(COUNTERS) or not all(
@@ -215,7 +222,7 @@ def run_snapshot(policy, project, *, preview, native_limit=False, require_all=Tr
     passed = (
         report["status"] == "passed"
         and bool(raw)
-        and (not require_all or raw.keys() == selected.keys())
+        and (not require_all or raw.keys() == permitted)
         and all(not (c["failures"] or c["dark"]) for c in raw.values())
     )
     return {"status": "passed" if passed else "failed", "hosts": raw}
@@ -240,7 +247,7 @@ def worker():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(value.encode())
         inventory = Path(tmp) / "inventory.json"
-        inventory.write_bytes(canonical(data["inventory"]))
+        inventory.write_text(json.dumps(data["inventory"]))
         args = ["--check", "--diff"] if data["preview"] else []
         args += project["args"]
         if not data.get("native_limit"):

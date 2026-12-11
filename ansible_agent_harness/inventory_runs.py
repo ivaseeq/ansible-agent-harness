@@ -78,11 +78,12 @@ def inventory_worker():
         included = {g for g in inventory if g != "_meta" and members(g) & selected}
         groups = {
             g: {
-                "hosts": sorted(set(inventory[g].get("hosts", [])) & selected),
-                "children": sorted(set(inventory[g].get("children", [])) & included),
+                "hosts": [h for h in inventory[g].get("hosts", []) if h in selected],
+                "children": [c for c in inventory[g].get("children", []) if c in included],
                 "vars": inventory[g].get("vars", {}),
             }
-            for g in included
+            for g in inventory
+            if g in included
         }
         hosts = {h: inventory["_meta"]["hostvars"].get(h, {}) for h in sorted(selected)}
         print(json.dumps({"hosts": hosts, "groups": groups}))
@@ -263,7 +264,13 @@ class InventoryRuns:
             if path:
                 report = execute_registered(path, run["request_id"])
             else:
-                report = run_snapshot(runtime, run["project"], preview=False, native_limit=True)
+                report = run_snapshot(
+                    runtime,
+                    run["project"],
+                    preview=False,
+                    native_limit=True,
+                    execution_hosts=run["execution_hosts"],
+                )
             return {**run["receipt"], **report}
         if set(arguments) - {"target", "entrypoint", "files", "args", "hosts", "environment_id"}:
             raise ValueError
@@ -315,7 +322,7 @@ class InventoryRuns:
         if preview["status"] != "passed":
             return {**receipt, **preview}
         # A native --limit can narrow the group. Only those hosts receive keys on apply.
-        project["hosts"] = sorted(preview["hosts"])
+        execution_hosts = sorted(preview["hosts"])
         execution = str(uuid4())
         rid = None
         if approval:
@@ -326,7 +333,8 @@ class InventoryRuns:
                     "project": project,
                     "revision": revision,
                     "native_limit": True,
-                    "selected_endpoints": review_targets(runtime, project["hosts"]),
+                    "selected_endpoints": review_targets(runtime, execution_hosts),
+                    "execution_hosts": execution_hosts,
                     "preview": preview,
                 },
             )
@@ -343,6 +351,7 @@ class InventoryRuns:
             request_id=rid,
             approval_path=approval,
             binding=self.binding(runtime),
+            execution_hosts=execution_hosts,
         )
         return {**receipt, **preview}
 

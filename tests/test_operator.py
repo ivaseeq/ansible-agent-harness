@@ -335,7 +335,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(applied["hosts"][h]["changed"], 2)
             repeated = await call(apply, {"execution_id": staged["execution_id"]})
             self.assertTrue(all(h["changed"] == 0 for h in repeated["hosts"].values()))
-            limited = await call(step, {**preview, "args": ["--limit", "two"]})
+            limited = await call(step, {**preview, "args": ["--limit", "web[1]"]})
             self.assertEqual(set(limited["hosts"]), {"two"})
             self.assertEqual(
                 set((await call(apply, {"execution_id": limited["execution_id"]}))["hosts"]),

@@ -431,6 +431,7 @@ def execute_registered(config_path, request_id):
             manifest["project"],
             preview=False,
             native_limit=manifest.get("native_limit", False),
+            execution_hosts=manifest.get("execution_hosts"),
         )
         receipt = {"request_id": request_id, "revision": manifest["revision"], **report}
         db.execute("UPDATE executions SET receipt=? WHERE id=?", (canonical(receipt), request_id))
