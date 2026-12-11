@@ -173,7 +173,7 @@ def install_collections(base_image, collections):
         )
         (root / "Dockerfile").write_text(
             f"FROM {base} AS resolver\n"
-            "COPY requirements.yml /tmp/request.yml\n"
+            "COPY --chmod=0444 requirements.yml /tmp/request.yml\n"
             "RUN ansible-galaxy collection install -r /tmp/request.yml -p /tmp/resolved\n"
             f"FROM {base} AS resolved\n"
             "COPY --from=resolver /tmp/resolved/ /opt/collections/\n"
