@@ -66,7 +66,7 @@ EXPECTED_MODE = "0640"
 
 async def run_mcp_positive() -> dict:
     """Model uses MCP tools for the positive scenario (escaping fixture)."""
-    from harness.client import session
+    from ansible_agent_harness.client import session
 
     steps = []
     errors = []
@@ -144,7 +144,7 @@ async def run_mcp_positive() -> dict:
 
 async def run_mcp_negative() -> dict:
     """Model uses MCP tools for the negative scenario (detx typo)."""
-    from harness.client import session
+    from ansible_agent_harness.client import session
 
     steps = []
     errors = []
@@ -203,7 +203,7 @@ def run_cli_in_container(playbook: str, flags: list[str] | None = None) -> dict:
     manages a temp dir internally). This matches what a model with shell access would
     have: full filesystem access within the sandbox.
     """
-    from harness.client import docker_local
+    from ansible_agent_harness.client import docker_local
 
     docker, *host_flag = docker_local()
     cmd = [

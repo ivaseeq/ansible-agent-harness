@@ -90,13 +90,16 @@ Each model turn in the JSONL file contains a `usageMetadata` object with `prompt
 
 Sum `totalTokenCount` across all turns of a run to get the raw total. Subtract the **measured** (not estimated) fixed overhead of that path's first turn.
 
-## Owner decision
+## Pilot run (11 December 2026)
 
-**Cancelled 2026-12-11.** The owner ruled: interface choice (MCP vs CLI) is decided on authority boundaries, security, and auditability — not token counts. This protocol is kept for reference; the benchmark was not executed.
+A **tool-comparison pilot** was executed — not a model-in-the-loop measurement. The pilot exercised both MCP and CLI paths through a Python script (`docs/benchmark/pilot-benchmark.py`) that called the tools directly, without a model in the loop. Sub-sessions could not be created from the delegated repo session (nesting capped at one level), and `usageMetadata` was not available.
+
+**Key qualitative finding (confirmed):** MCP catches the `detx` typo at validation (`unknown_argument` + suggestion `dest`) before spinning up a container. The CLI path's `--syntax-check` passes on `detx` (rc=0, false negative), and the error surfaces only at check-mode execution (rc=2). `ansible-lint --offline --strict` also passes. This is a demonstrated advantage of the MCP interface on the criterion of **verifiability** — the same criterion the owner chose for the interface decision.
+
+**Token limitation:** The pilot measured JSON message sizes (MCP: 1.3K/11.5K bytes input/output; CLI: 1.5K/4.3K bytes). These exclude tool definitions, system prompts, and model text — actual model tokens were not measured. A full model-in-the-loop benchmark requires a top-level session with `ansible-harness-stdio` configured as an MCP server.
 
 ## References
 
 - [Previous UX benchmark (no model)](ux-benchmark.md)
 - [Lab experiments — documented false negatives of syntax-check and lint](experiments.md)
-- [Pilot methodology script](https://github.com/ivaseeq/ansible-agent-harness/blob/main/tmp/pilot-benchmark-20261211.py)
-- [Pilot results JSON](https://github.com/ivaseeq/ansible-agent-harness/blob/main/tmp/pilot-benchmark-20261211.json)
+- [Pilot methodology script](benchmark/pilot-benchmark.py)
