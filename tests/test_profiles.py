@@ -99,6 +99,18 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     unprepared.structuredContent["errors"][0]["code"], "environment_not_prepared"
                 )
+                selection = {
+                    k: catalog["current"][k] for k in ("python", "ansible_core", "collections")
+                }
+                unavailable = await client.call_tool(
+                    "prepare_environment", {**selection, "ansible_core": "0.0.0"}
+                )
+                self.assertEqual(
+                    unavailable.structuredContent["errors"][0]["code"],
+                    "environment_version_conflict",
+                )
+                by_version = await client.call_tool("prepare_environment", selection)
+                self.assertEqual(by_version.structuredContent["profile"], "current")
                 ids = set()
                 revisions = set()
                 for profile in ("current", "compat"):
@@ -217,6 +229,19 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                             native.structuredContent["errors"][0]["code"],
                             "collection_version_mismatch",
                         )
+                extra = {**selection, "collections": {"ansible.posix": "2.1.0"}}
+                resolved = await client.call_tool("prepare_environment", extra)
+                self.assertFalse(resolved.isError, resolved.structuredContent)
+                again = await client.call_tool("prepare_environment", extra)
+                self.assertEqual(resolved.structuredContent, again.structuredContent)
+                receipt = resolved.structuredContent
+                self.assertNotIn(receipt["environment_id"], ids)
+                self.assertEqual(receipt["collections"], extra["collections"])
+                doc = await client.call_tool(
+                    "describe_module",
+                    {"profile": receipt["profile"], "module": "ansible.posix.mount"},
+                )
+                self.assertIn("fstab", doc.structuredContent["options"])
                 self.assertEqual(len(ids), 2)
                 self.assertEqual(len(revisions), 1)
                 mismatch = await client.call_tool("prepare_environment", {"profile": "bad"})

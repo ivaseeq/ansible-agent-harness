@@ -101,3 +101,13 @@ declare exact collection versions. The worker checks these against the selected
 profile before running. Additional modules from installed collections work
 through Ansible's normal plugin loader. Roles and plugins execute as code in
 the disposable controller. Supply projects from sources you trust.
+
+To select by version, call `prepare_environment` with the requested runtime
+and exact collection versions. For example, pass
+`{"python":"3.13.18","ansible_core":"2.20.12","collections":{"ansible.posix":"2.1.0"}}`.
+The catalog chooses an operator-supplied Python/Core base. When it needs extra
+collections, a separate Docker build invokes Galaxy's dependency resolver.
+This preparation step needs network access to Galaxy. The receipt lists the
+resolved versions, including transitive dependencies. Use its `profile` for
+module documentation and runs. Repeated requests reuse the prepared image in
+the catalog session. Docker caches the build layers between sessions.
