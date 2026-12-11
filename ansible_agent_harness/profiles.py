@@ -61,23 +61,27 @@ def load_catalog(path):
 
 
 def build_image(context, target):
-    completed = subprocess.run(
-        [
-            *docker_local(),
-            "build",
-            "--builder",
-            "default",
-            "--quiet",
-            "--target",
-            target,
-            str(context),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    image = completed.stdout.strip()
+    with TemporaryDirectory() as tmp:
+        receipt = Path(tmp) / "image-id"
+        subprocess.run(
+            [
+                *docker_local(),
+                "build",
+                "--builder",
+                "default",
+                "--progress=plain",
+                "--iidfile",
+                str(receipt),
+                "--target",
+                target,
+                str(context),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        image = receipt.read_text().strip()
     if not IMAGE_ID.fullmatch(image):
         raise ValueError("The build did not return a local image ID.")
     return image
