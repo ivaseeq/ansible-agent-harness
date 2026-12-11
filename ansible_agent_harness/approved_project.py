@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
 from .approval import IMAGE, ApprovalError, canonical, operator_file, strict_json
@@ -58,12 +58,15 @@ def load_runtime(config):
             if not key.is_absolute() or key.lstat().st_mode & 0o077:
                 raise ApprovalError("Use an absolute path to a private SSH identity.")
             private = operator_file(key)
-            public = subprocess.run(
-                ["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", str(key)],
-                check=True,
-                capture_output=True,
-                timeout=5,
-            ).stdout.split()[:2]
+            with NamedTemporaryFile() as snapshot:
+                snapshot.write(private)
+                snapshot.flush()
+                public = subprocess.run(
+                    ["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", snapshot.name],
+                    check=True,
+                    capture_output=True,
+                    timeout=5,
+                ).stdout.split()[:2]
             identity = tuple(public)
             if identity in identities:
                 raise ApprovalError(
@@ -94,6 +97,41 @@ def read_request(raw, policy):
     ):
         raise ApprovalError("Select unique host aliases from the operator target snapshot.")
     return project, revision
+
+
+def review_targets(policy, names):
+    result = {}
+    for field in ("inventory", "check_inventory"):
+        _, hosts = host_variables(policy.inventories[field])
+        for name in names:
+            if name not in hosts:
+                raise ApprovalError("The selected hosts must exist in both inventories.")
+            entry = hosts[name]
+            endpoint = {
+                "address": entry.get("ansible_host", name),
+                "port": entry.get("ansible_port", 22),
+            }
+            account = entry.get("ansible_user")
+            if (
+                not isinstance(endpoint["address"], str)
+                or not isinstance(account, str)
+                or not account
+                or type(endpoint["port"]) is not int
+                or not 1 <= endpoint["port"] <= 65535
+            ):
+                raise ApprovalError(
+                    "Provide a static SSH endpoint and user for each protected host."
+                )
+            if field == "inventory":
+                result[name] = {**endpoint, "apply_user": account}
+            elif (
+                any(result[name][k] != v for k, v in endpoint.items())
+                or result[name]["apply_user"] == account
+            ):
+                raise ApprovalError("Preview the same endpoint through a separate account.")
+            else:
+                result[name]["preview_user"] = account
+    return result
 
 
 def run_snapshot(policy, project, *, preview):
