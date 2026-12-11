@@ -39,11 +39,34 @@ def run_native(directory, inventory, entrypoint, args, *, cancel, include_output
     ):
         raise ValueError("Invalid playbook arguments.")
     hosts = {}
+    tasks = []
+    task_numbers = {}
+    truncated = False
     tail = deque()
     size = 0
 
     def observe(event):
-        nonlocal size
+        nonlocal size, truncated
+        kind = event.get("event", "")
+        if kind in {
+            "runner_on_ok",
+            "runner_on_failed",
+            "runner_on_unreachable",
+            "runner_on_skipped",
+        }:
+            data = event.get("event_data", {})
+            if len(tasks) < 256:
+                task = task_numbers.setdefault(data.get("task_uuid"), len(task_numbers) + 1)
+                tasks.append(
+                    {
+                        "task": task,
+                        "host": data.get("host"),
+                        "outcome": kind.removeprefix("runner_on_"),
+                        "changed": data.get("res", {}).get("changed") is True,
+                    }
+                )
+            else:
+                truncated = True
         if include_output and isinstance(line := event.get("stdout"), str) and line:
             line = line[-16384:]
             tail.append(line)
@@ -78,7 +101,20 @@ def run_native(directory, inventory, entrypoint, args, *, cancel, include_output
             "runner_status": result.status,
             "rc": result.rc,
             "hosts": hosts,
+            "tasks": tasks,
+            "tasks_truncated": truncated,
         }
+        informational = {
+            "--list-hosts",
+            "--list-tasks",
+            "--list-tags",
+            "--syntax-check",
+            "--help",
+            "-h",
+            "--version",
+        }
+        if report["status"] == "passed" and not hosts and informational.isdisjoint(args):
+            report.update(status="failed", errors=[{"code": "no_host_outcomes"}])
         if include_output:
             report["output_tail"] = "\n".join(tail)
         return report

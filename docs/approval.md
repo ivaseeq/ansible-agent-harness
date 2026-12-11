@@ -66,11 +66,35 @@ The unit tests use temporary Ed25519 keys, OpenSSH, and a temporary SQLite datab
 
 The workspace launcher runs directly with the operator's normal permissions.
 For a separately approved job, use the approval CLI and a private ledger.
-Use the same configuration fields as above and replace `image` with
-`"operator":{"inventory":"/absolute/apply.yml","check_inventory":"/absolute/preview.yml"}`.
-Supply self-contained, static Ansible inventories. The supervisor saves the
-contents of each inventory for its run and binds both byte digests in the
-review statement. File references in inventory variables should be absolute.
+Build the protected SSH worker with `docker build --target current-ssh -q .`.
+Use the same configuration fields as above and replace the top-level `image`
+field with this object.
+
+```json
+{
+  "operator": {
+    "image": "sha256:<full-local-image-id>",
+    "network": "<full-docker-network-id>",
+    "inventory": "/absolute/apply.json",
+    "check_inventory": "/absolute/preview.json",
+    "known_hosts": "/absolute/known_hosts"
+  }
+}
+```
+
+Use static JSON inventories with one named group, `hosts` and optional group
+`vars`. Specify `ansible_user`, `ansible_host` and an absolute
+`ansible_ssh_private_key_file` for each host. Give each host distinct preview
+and write identities and pin its host key under its inventory alias in
+`known_hosts`. The network must give the worker SSH connectivity to those
+endpoints. The operator controls access to the network and the managed files.
+
+The supervisor starts a fresh nonroot container with a read-only root and
+sends the project, selected inventory entries and the selected phase's keys
+over stdin. The worker stores them in temporary memory-backed storage. The
+signing key, decision ledger, host filesystem and Docker socket stay with
+their owners. The statement binds the immutable worker image, including
+installed collection code, and the digests of the operator inputs.
 
 Stage a JSON request with `files` (project-relative paths mapped to UTF-8 file
 contents), `entrypoint`, `args` (individual CLI tokens) and `hosts` (aliases in
@@ -88,5 +112,5 @@ a fresh approval. Failed and partial recaps are retained.
 The operator reviews trusted Ansible code, including delegation and connection
 settings. The selected aliases become the native host limit. Project code
 and installed plugins execute with the chosen account's privileges. The
-ledger records the decision and the run; OS and SSH configuration determine
+ledger records the decision and the run. OS and SSH configuration determine
 what that account can access.
