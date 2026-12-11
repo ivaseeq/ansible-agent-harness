@@ -1,6 +1,8 @@
 # Release rehearsal and licensing
 
-The release rehearsal builds and tests a candidate locally. The GitHub workflow also defines a temporary runner rehearsal, pending hosted verification. Publishing a GitHub Release, package, or image requires a separate owner decision after the checks below. [CI status](ci.md)
+GitHub Actions builds and tests a private candidate, exports the tested
+artifacts and records their digests. A separate manual workflow verifies
+the owner's signed decision before promotion. [CI checks](ci.md)
 
 ## Rehearse a release
 

@@ -96,8 +96,8 @@ jobs:
         if: matrix.full_suite
         shell: bash
         run: |
-          uvx --no-build ruff@0.17.6 format --check ansible_agent_harness tests
-          uvx --no-build ruff@0.17.6 check --output-format github ansible_agent_harness tests
+          uvx --no-build ruff@0.17.6 format --check ansible_agent_harness ci tests
+          uvx --no-build ruff@0.17.6 check --output-format github ansible_agent_harness ci tests
 
       - name: Build source distribution and install its wheel
         shell: bash
