@@ -141,37 +141,50 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(refused["errors"][0]["code"], "invalid_tool_arguments")
             self.assertNotIn("run_id", refused)
 
-    async def test_documented_command_cannot_run_as_a_tool_or_playbook(self):
-        playbook = f"""\
+    async def test_command_executable_in_lab_shell_blocked(self):
+        """Command is executable (2.1), shell/raw/script are blocked."""
+        # Command playbook passes validation and executes.
+        playbook = """\
 ---
 - hosts: lab
   gather_facts: false
   tasks:
     - ansible.builtin.command:
-        argv: [/bin/false, {MARKER}]
+        argv: [/bin/echo, ok]
 """
         async with self.client() as client:
             listed = {tool.name for tool in (await client.list_tools()).tools}
             self.assertTrue({"search_modules", "describe_module"} <= listed)
+            # Command is not a standalone MCP tool — it's a module in playbooks.
             self.assertNotIn(COMMAND, listed)
 
             result = await client.call_tool("describe_module", {"module": COMMAND})
             doc = self.structured(result, "ok")
             self.assertIn("argv", doc["options"])
+            self.assertTrue(doc["executable_in_lab"], "command must be executable_in_lab")
 
-            for name in (COMMAND, MARKER):
-                with self.subTest(name=name):
-                    with self.assertRaises(McpError) as caught:
-                        await client.call_tool(name, {"argv": ["/bin/false", MARKER]})
-                    self.assertEqual(caught.exception.error.code, -32602)
-                    self.assertEqual(caught.exception.error.message, "Unknown tool")
-                    self.assertIsNone(caught.exception.error.data)
+            # Command playbook validates.
+            result = await client.call_tool("validate_playbook", {"playbook": playbook})
+            self.assertFalse(result.isError)
+            validated = result.structuredContent
+            self.assertEqual(validated["status"], "valid")
+            self.assertIn("revision", validated)
 
-            result = await client.call_tool("apply_playbook", {"playbook": playbook})
-            refused = self.structured(result, "invalid")
-            (error,) = refused["errors"]
-            self.assertEqual(error["code"], "invalid_task")
-            self.assertEqual(error["path"], "$[0].tasks[0]")
-            self.assertNotIn("phases", refused)
-            self.assertNotIn("run_id", refused)
-            self.structured(await client.call_tool("environment_info"), "ok")
+            # Shell playbook is blocked.
+            shell_playbook = playbook.replace("ansible.builtin.command", "ansible.builtin.shell")
+            shell_result = await client.call_tool("validate_playbook", {"playbook": shell_playbook})
+            invalid = self.structured(shell_result, "invalid")
+            self.assertEqual(invalid["errors"][0]["code"], "module_not_executable_in_lab")
+
+            # Unknown module name raises McpError.
+            with self.assertRaises(McpError) as caught:
+                await client.call_tool(MARKER, {"argv": ["/bin/false", MARKER]})
+            self.assertEqual(caught.exception.error.code, -32602)
+            self.assertEqual(caught.exception.error.message, "Unknown tool")
+            self.assertIsNone(caught.exception.error.data)
+
+            info = self.structured(await client.call_tool("environment_info"), "ok")
+            self.assertIn("source_fingerprint", info)
+            self.assertEqual(len(info["source_fingerprint"]), 64, "source_fingerprint must be SHA-256")
+            self.assertIn("executable_modules", info)
+            self.assertIn("ansible.builtin.command", info["executable_modules"])

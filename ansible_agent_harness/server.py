@@ -29,6 +29,16 @@ from .schema import (
 )
 
 HARNESS_VERSION = version("ansible-agent-harness")
+# Source fingerprint: SHA-256 of all .py files in the installed package, used
+# by tests to detect stale images (code in image ≠ code in working tree).
+import hashlib as _hashlib
+_PKG = Path(__file__).resolve().parent
+_SOURCE_FINGERPRINT = _hashlib.sha256(
+    b"".join(
+        sorted(p.read_bytes() for p in _PKG.rglob("*.py") if p.name != "__pycache__")
+    )
+).hexdigest()
+del _hashlib, _PKG
 server = Server("ansible-agent-harness", version=HARNESS_VERSION)
 busy = Lock()
 tools = {
@@ -132,6 +142,7 @@ def environment_info():
         "ansible_runner": version("ansible-runner"),
         "collections": collections,
         "executable_modules": sorted(EXECUTABLE_MODULES),
+        "source_fingerprint": _SOURCE_FINGERPRINT,
     }
 
 

@@ -35,12 +35,12 @@ _MODULE_MAP = {"copy": _COPY, "command": _COMMAND, "file": _FILE, "stat": _STAT}
 class _PhaseEvents:
     """Keep only fixed task identifiers and bounded counters from Runner."""
 
-    def __init__(self, tasks, include_diff=False):
+    def __init__(self, tasks, include_diff=False, task_modules=None):
         # Support both new-style (list of {name, module}) and old-style (tuple of names).
         if tasks and isinstance(next(iter(tasks)), str):
             self.tasks = [{"name": t, "module": _COPY} for t in tasks]
         else:
-            self.tasks = list(tasks)
+            self.tasks = [{"name": t["name"], "module": task_modules[t["name"]]} if task_modules else {"name": t["name"], "module": t.get("module", _COPY)} for t in tasks]
         self.task_names = {t["name"] for t in self.tasks}
         self.task_modules = {t["name"]: t["module"] for t in self.tasks}
         self.outcomes = {}
@@ -171,8 +171,12 @@ class _PhaseEvents:
         return result
 
 
-def _build_ansible_tasks(specs, target, native_content):
-    """Convert validated task specs into Ansible task dicts."""
+def _build_ansible_tasks(specs, target, native_content, include_diff=False):
+    """Convert validated task specs into Ansible task dicts.
+    
+    include_diff: if True, set diff=True and no_log=False so Ansible emits
+    file diffs for Runner to capture. Used for preview (check) phase.
+    """
     tasks = []
     for index, spec in enumerate(specs, start=1):
         task_type = spec["type"]
@@ -208,12 +212,19 @@ def _build_ansible_tasks(specs, target, native_content):
 
         tasks.append({
             "name": name,
-            "module": ansible_module,
-            "no_log": True,
-            "diff": False,
+            "no_log": not include_diff,
+            "diff": include_diff,
             ansible_module: module_args,
         })
     return tasks
+
+
+def _task_modules(specs):
+    """Return {task_name: module_fqcn} for PhaseEvents."""
+    result = {}
+    for index, spec in enumerate(specs, start=1):
+        result[f"{spec['type']}-{index}"] = _MODULE_MAP[spec["type"]]
+    return result
 
 
 def _verify_postcondition(target, specs, tasks, expect_absent):
@@ -254,7 +265,7 @@ def _verify_postcondition(target, specs, tasks, expect_absent):
     return errors
 
 
-def _run_phase(work, tasks, phase, include_diff=False):
+def _run_phase(work, tasks, phase, include_diff=False, task_modules=None):
     import ansible_runner
 
     project = work / "project"
@@ -293,7 +304,7 @@ def _run_phase(work, tasks, phase, include_diff=False):
         encoding="utf-8",
     )
 
-    events = _PhaseEvents(tasks, include_diff=include_diff)
+    events = _PhaseEvents(tasks, include_diff=include_diff, task_modules=task_modules)
     try:
         runner = ansible_runner.run(
             private_data_dir=str(work),
@@ -331,10 +342,11 @@ def run_lab(
             target = work / "target"
             target.mkdir(mode=0o700)
 
-            tasks = _build_ansible_tasks(specs, target, native_content)
+            tasks = _build_ansible_tasks(specs, target, native_content, include_diff)
+            task_modules = _task_modules(specs)
 
             for phase in phases:
-                phase_result = _run_phase(work / phase, tasks, phase, include_diff)
+                phase_result = _run_phase(work / phase, tasks, phase, include_diff, task_modules)
                 result["phases"].append(phase_result)
                 expect_absent = phase == "check"
                 verification_errors = _verify_postcondition(target, specs, tasks, expect_absent)
