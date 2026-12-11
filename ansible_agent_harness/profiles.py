@@ -148,10 +148,11 @@ def build_runtime(context, python, core):
         (root / "constraints.lock").write_text("\n".join(fixed) + "\n")
         (root / "Dockerfile").write_text(
             f"FROM python:{python}-slim AS runtime\n"
+            f"RUN pip download --only-binary=:all: --no-deps --dest /tmp/core ansible-core=={core}\n"
             "WORKDIR /opt/harness\nCOPY constraints.lock .\n"
             "RUN pip install --no-deps --only-binary=:all: --require-hashes -r constraints.lock\n"
             "COPY pyproject.toml README.md LICENSE ./\nCOPY ansible_agent_harness ansible_agent_harness\n"
-            f"RUN pip install --only-binary=:all: --no-build-isolation . ansible-core=={core} && pip check\n"
+            "RUN pip install --only-binary=:all: --no-build-isolation . /tmp/core/*.whl && pip check && rm -rf /tmp/core\n"
             "RUN mkdir -p /etc/ansible /opt/collections && touch /etc/ansible/ansible.cfg\n"
             "ENV HOME=/tmp/home PYTHONDONTWRITEBYTECODE=1 ANSIBLE_CONFIG=/etc/ansible/ansible.cfg "
             "ANSIBLE_NOCOLOR=1 ANSIBLE_COLLECTIONS_PATH=/opt/collections\n"

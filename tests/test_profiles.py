@@ -103,7 +103,8 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                     k: catalog["current"][k] for k in ("python", "ansible_core", "collections")
                 }
                 unavailable = await client.call_tool(
-                    "prepare_environment", {**selection, "ansible_core": "2.18.12"}
+                    "prepare_environment",
+                    {**selection, "python": "3.11.13", "ansible_core": "2.20.11"},
                 )
                 self.assertEqual(
                     unavailable.structuredContent["errors"][0]["code"],
@@ -232,6 +233,7 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                 extra = {
                     **selection,
                     "ansible_core": "2.20.11",
+                    "python": "3.13.17",
                     "collections": {"ansible.posix": "2.1.0"},
                 }
                 resolved = await client.call_tool("prepare_environment", extra)
@@ -240,6 +242,7 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(resolved.structuredContent, again.structuredContent)
                 receipt = resolved.structuredContent
                 self.assertEqual(receipt["ansible_core"], "2.20.11")
+                self.assertEqual(receipt["python"], "3.13.17")
                 self.assertNotIn(receipt["environment_id"], ids)
                 self.assertEqual(receipt["collections"], extra["collections"])
                 doc = await client.call_tool(
