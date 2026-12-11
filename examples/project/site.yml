@@ -1,0 +1,10 @@
+- hosts: lab
+  gather_facts: false
+  roles:
+    - role: message
+      tags: [message]
+  tasks:
+    - name: Verify tag selection
+      ansible.builtin.fail:
+        msg: Select the message tag to run the example.
+      tags: [selection_test]

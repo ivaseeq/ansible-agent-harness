@@ -1,0 +1,5 @@
+- name: Record update
+  ansible.builtin.copy:
+    dest: /tmp/harness-notified.txt
+    content: "updated\n"
+    mode: "0600"

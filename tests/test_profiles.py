@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sysconfig
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import McpError
+
+from ansible_agent_harness.client import docker_command
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -96,6 +99,19 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     unprepared.structuredContent["errors"][0]["code"], "environment_not_prepared"
                 )
+                selection = {
+                    k: catalog["current"][k] for k in ("python", "ansible_core", "collections")
+                }
+                unavailable = await client.call_tool(
+                    "prepare_environment",
+                    {**selection, "python": "3.11.13", "ansible_core": "2.20.11"},
+                )
+                self.assertEqual(
+                    unavailable.structuredContent["errors"][0]["code"],
+                    "environment_version_conflict",
+                )
+                by_version = await client.call_tool("prepare_environment", selection)
+                self.assertEqual(by_version.structuredContent["profile"], "current")
                 ids = set()
                 revisions = set()
                 for profile in ("current", "compat"):
@@ -158,6 +174,82 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(phase["phase"], "apply")
                     self.assertEqual(phase["postcondition"]["expected"], "exact")
                     self.assertNotIn("owner=", json.dumps(result.structuredContent))
+                    directory = ROOT / "examples/project"
+                    files = {
+                        p.relative_to(directory).as_posix(): p.read_text()
+                        for p in directory.rglob("*")
+                        if p.is_file()
+                    }
+                    literal = 'price=$5, quote="hi", slash=\\tmp\nsecond line'
+                    files["roles/message/tasks/main.yml"] += (
+                        "\n- name: Check exact variable bytes\n  ansible.builtin.assert:\n    that: fixture_text == expected_text\n"
+                    )
+                    files["roles/message/defaults/main.yml"] = json.dumps(
+                        {"expected_text": literal}
+                    )
+                    native_args = {
+                        **args,
+                        "files": files,
+                        "entrypoint": "site.yml",
+                        "operation": "test",
+                        "args": [
+                            "--tags",
+                            "message",
+                            "--limit",
+                            "lab",
+                            "--force-handlers",
+                            "--extra-vars",
+                            json.dumps({"fixture_text": literal}, ensure_ascii=False),
+                        ],
+                    }
+                    native = await client.call_tool("run_project", native_args)
+                    if profile == "compat":
+                        self.assertFalse(native.isError, native.structuredContent)
+                        phases = native.structuredContent["phases"]
+                        self.assertEqual(
+                            [item["phase"] for item in phases], ["check", "apply", "repeat"]
+                        )
+                        self.assertEqual([item["counts"]["changed"] for item in phases], [3, 3, 0])
+                        self.assertNotIn("price=", native.model_dump_json())
+                        command = docker_command(description["environment_id"])
+                        command[-1:-1] = ["--entrypoint", "python"]
+                        direct = subprocess.run(
+                            [*command, "-I", "-c", (ROOT / "tests/project_cli.py").read_text()],
+                            input=json.dumps(native_args),
+                            capture_output=True,
+                            text=True,
+                            timeout=150,
+                        )
+                        self.assertEqual(direct.returncode, 0, direct.stderr)
+                        self.assertEqual(
+                            [item["counts"] for item in phases], json.loads(direct.stdout)
+                        )
+                    else:
+                        self.assertTrue(native.isError)
+                        self.assertEqual(
+                            native.structuredContent["errors"][0]["code"],
+                            "collection_version_mismatch",
+                        )
+                extra = {
+                    **selection,
+                    "ansible_core": "2.20.11",
+                    "python": "3.13.17",
+                    "collections": {"ansible.posix": "2.1.0"},
+                }
+                resolved = await client.call_tool("prepare_environment", extra)
+                self.assertFalse(resolved.isError, resolved.structuredContent)
+                again = await client.call_tool("prepare_environment", extra)
+                self.assertEqual(resolved.structuredContent, again.structuredContent)
+                receipt = resolved.structuredContent
+                self.assertEqual(receipt["ansible_core"], "2.20.11")
+                self.assertEqual(receipt["python"], "3.13.17")
+                self.assertNotIn(receipt["environment_id"], ids)
+                self.assertEqual(receipt["collections"], extra["collections"])
+                doc = await client.call_tool(
+                    "describe_module",
+                    {"profile": receipt["profile"], "module": "ansible.posix.mount"},
+                )
+                self.assertIn("fstab", doc.structuredContent["options"])
                 self.assertEqual(len(ids), 2)
                 self.assertEqual(len(revisions), 1)
                 mismatch = await client.call_tool("prepare_environment", {"profile": "bad"})

@@ -1,10 +1,13 @@
 """Select and prepare local images from the operator catalog."""
 
 import asyncio
+import hashlib
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from mcp import types
 from mcp.server import Server
@@ -12,7 +15,13 @@ from mcp.server.stdio import stdio_server
 
 from .client import docker_local, session
 from .fingerprint import source_fingerprint, verify_source
-from .server import HARNESS_VERSION, protect_stdio_logs, reject_unknown_tools
+from .server import (
+    HARNESS_VERSION,
+    PROJECT_TOOL,
+    project_tool,
+    protect_stdio_logs,
+    reject_unknown_tools,
+)
 from .server import list_tools as lab_tools
 from .server import tools as worker_tools
 
@@ -52,26 +61,125 @@ def load_catalog(path):
 
 
 def build_image(context, target):
-    completed = subprocess.run(
-        [
-            *docker_local(),
-            "build",
-            "--builder",
-            "default",
-            "--quiet",
-            "--target",
-            target,
-            str(context),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    image = completed.stdout.strip()
+    with TemporaryDirectory() as tmp:
+        receipt = Path(tmp) / "image-id"
+        subprocess.run(
+            [
+                *docker_local(),
+                "build",
+                "--builder",
+                "default",
+                "--progress=plain",
+                "--iidfile",
+                str(receipt),
+                "--target",
+                target,
+                str(context),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        image = receipt.read_text().strip()
     if not IMAGE_ID.fullmatch(image):
         raise ValueError("The build did not return a local image ID.")
     return image
+
+
+EXACT_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}")
+COLLECTION_NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
+
+
+def select_environment(profiles, arguments):
+    if set(arguments) != {"python", "ansible_core", "collections"}:
+        raise ValueError
+    if not all(
+        isinstance(arguments[k], str) and EXACT_VERSION.fullmatch(arguments[k])
+        for k in ("python", "ansible_core")
+    ):
+        raise ValueError
+    requested = arguments["collections"]
+    if (
+        not isinstance(requested, dict)
+        or len(requested) > 32
+        or not all(
+            COLLECTION_NAME.fullmatch(k) and isinstance(v, str) and EXACT_VERSION.fullmatch(v)
+            for k, v in requested.items()
+        )
+    ):
+        raise ValueError
+    compatible = [
+        (name, entry)
+        for name, entry in profiles.items()
+        if all(entry[k] == arguments[k] for k in ("python", "ansible_core"))
+    ]
+    for name, entry in compatible:
+        if entry["collections"] == requested:
+            return name, name, {}
+    for name, entry in compatible:
+        if entry["collections"].items() <= requested.items():
+            key = hashlib.sha256(json.dumps([name, requested], sort_keys=True).encode()).hexdigest()
+            return "resolved-" + key, name, requested
+    key = hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
+    return "resolved-" + key, None, requested
+
+
+def build_runtime(context, python, core):
+    # Build the public runtime from the operator-owned project inputs. Keep the
+    # hashed dependencies of the stdio service and let pip resolve Core with the wheel.
+    with TemporaryDirectory() as work:
+        root = Path(work)
+
+        for name in ("pyproject.toml", "README.md", "LICENSE"):
+            shutil.copyfile(context / name, root / name)
+        shutil.copytree(
+            context / "ansible_agent_harness",
+            root / "ansible_agent_harness",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        fixed = []
+        omit = False
+        for line in (context / "requirements.lock").read_text().splitlines():
+            if line and not line[0].isspace() and not line.startswith("#"):
+                omit = line.startswith("ansible-core==")
+            if not omit:
+                fixed.append(line)
+        (root / "constraints.lock").write_text("\n".join(fixed) + "\n")
+        (root / "Dockerfile").write_text(
+            f"FROM python:{python}-slim AS runtime\n"
+            f"RUN pip download --only-binary=:all: --no-deps --dest /tmp/core ansible-core=={core}\n"
+            "WORKDIR /opt/harness\nCOPY constraints.lock .\n"
+            "RUN pip install --no-deps --only-binary=:all: --require-hashes -r constraints.lock\n"
+            "COPY pyproject.toml README.md LICENSE ./\nCOPY ansible_agent_harness ansible_agent_harness\n"
+            "RUN pip install --only-binary=:all: --no-build-isolation . /tmp/core/*.whl && pip check && rm -rf /tmp/core\n"
+            "RUN mkdir -p /etc/ansible /opt/collections && touch /etc/ansible/ansible.cfg\n"
+            "ENV HOME=/tmp/home PYTHONDONTWRITEBYTECODE=1 ANSIBLE_CONFIG=/etc/ansible/ansible.cfg "
+            "ANSIBLE_NOCOLOR=1 ANSIBLE_COLLECTIONS_PATH=/opt/collections\n"
+            'USER 65532:65532\nENTRYPOINT ["ansible-harness"]\n'
+        )
+        return build_image(root, "runtime")
+
+
+def install_collections(base_image, collections):
+    docker = docker_local()
+    base = "ansible-harness-base:" + base_image.removeprefix("sha256:")
+    subprocess.run([*docker, "tag", base_image, base], check=True, capture_output=True, timeout=15)
+    with TemporaryDirectory() as work:
+        root = Path(work)
+        (root / "requirements.yml").write_text(
+            json.dumps(
+                {"collections": [{"name": k, "version": v} for k, v in sorted(collections.items())]}
+            )
+        )
+        (root / "Dockerfile").write_text(
+            f"FROM {base} AS resolver\n"
+            "COPY --chmod=0444 requirements.yml /tmp/request.yml\n"
+            "RUN ansible-galaxy collection install -r /tmp/request.yml -p /tmp/resolved\n"
+            f"FROM {base} AS resolved\n"
+            "COPY --from=resolver /tmp/resolved/ /opt/collections/\n"
+        )
+        return build_image(root, "resolved")
 
 
 def error(code):
@@ -87,7 +195,7 @@ def serve_catalog(profiles):
     prepared = {}
     builds = {}
     worker = asyncio.Lock()
-    profile_field = {"type": "string", "enum": list(profiles)}
+    profile_field = {"type": "string"}
     catalog_tools = {
         "list_environments": "List the versions offered by the operator's catalog.",
         "prepare_environment": "Build a profile and verify the installed versions.",
@@ -106,13 +214,24 @@ def serve_catalog(profiles):
                 description=catalog_tools["prepare_environment"],
                 inputSchema={
                     "type": "object",
-                    "properties": {"profile": profile_field},
-                    "required": ["profile"],
+                    "properties": {
+                        "profile": profile_field,
+                        "python": {"type": "string"},
+                        "ansible_core": {"type": "string"},
+                        "collections": {
+                            "type": "object",
+                            "additionalProperties": {"type": "string"},
+                        },
+                    },
+                    "oneOf": [
+                        {"required": ["profile"]},
+                        {"required": ["python", "ansible_core", "collections"]},
+                    ],
                     "additionalProperties": False,
                 },
             ),
         ]
-        for tool in await lab_tools():
+        for tool in [*await lab_tools(), project_tool()]:
             tool.inputSchema["properties"]["profile"] = profile_field
             tool.inputSchema["required"].append("profile")
             tool.outputSchema = {
@@ -129,14 +248,38 @@ def serve_catalog(profiles):
             definitions.append(tool)
         return definitions
 
-    async def prepare(profile):
-        expected = {key: profiles[profile][key] for key in VERSION_FIELDS}
+    async def prepare(profile, base, additions, request):
+        entry = profiles[base] if base else next(iter(profiles.values()))
+        expected = {key: entry[key] for key in VERSION_FIELDS}
+        if base is None:
+            expected.update(request)
+        if additions:
+            expected["collections"] = additions
         try:
-            image = await asyncio.to_thread(
-                build_image, profiles[profile]["context"], profiles[profile]["target"]
-            )
+            if base is None:
+                image = await asyncio.to_thread(
+                    build_runtime, entry["context"], request["python"], request["ansible_core"]
+                )
+            else:
+                image = await asyncio.to_thread(build_image, entry["context"], entry["target"])
+            if additions:
+                image = await asyncio.to_thread(install_collections, image, additions)
         except subprocess.TimeoutExpired:
             return error("environment_build_timeout")
+        except subprocess.CalledProcessError as exc:
+            details = str(exc.stderr)
+            if (base is None or additions) and any(
+                marker in details
+                for marker in (
+                    "ResolutionImpossible",
+                    "No matching distribution",
+                    "requires a different Python",
+                    "conflicting dependencies",
+                    "Failed to resolve the requested dependencies",
+                )
+            ):
+                return error("environment_version_conflict")
+            return error("environment_build_failed")
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             return error("environment_build_failed")
         try:
@@ -149,6 +292,9 @@ def serve_catalog(profiles):
                 verify_source(data, source_fingerprint())
             except ValueError:
                 return error("environment_source_fingerprint_mismatch")
+            if additions and additions.items() <= data.get("collections", {}).items():
+                # Galaxy resolves transitive dependencies; keep the full installed set in the receipt.
+                expected["collections"] = data["collections"]
             if data.get("environment_id") != image or any(
                 data.get(key) != value for key, value in expected.items()
             ):
@@ -175,30 +321,43 @@ def serve_catalog(profiles):
                 ],
             }
         profile = arguments.get("profile")
-        if not isinstance(profile, str) or profile not in profiles:
-            return error("unknown_environment_profile")
         if name == "prepare_environment":
-            if set(arguments) != {"profile"}:
-                return error("invalid_tool_arguments")
+            base, additions = profile, {}
+            if "profile" in arguments:
+                if set(arguments) != {"profile"}:
+                    return error("invalid_tool_arguments")
+                if not isinstance(profile, str) or profile not in profiles:
+                    return error("unknown_environment_profile")
+            else:
+                try:
+                    profile, base, additions = select_environment(profiles, arguments)
+                except ValueError:
+                    return error("invalid_tool_arguments")
             if profile in prepared:
                 return {**prepared[profile], "profile": profile}
             if profile not in builds or builds[profile].done():
-                builds[profile] = asyncio.create_task(prepare(profile))
+                builds[profile] = asyncio.create_task(prepare(profile, base, additions, arguments))
             return await asyncio.shield(builds[profile])
+        if not isinstance(profile, str) or profile not in profiles and profile not in prepared:
+            return error("unknown_environment_profile")
         if profile not in prepared:
             return error("environment_not_prepared")
         if worker.locked():
             return error("lab_busy")
         try:
             async with worker:
-                async with session(prepared[profile]["environment_id"]) as client:
+                async with session(
+                    prepared[profile]["environment_id"],
+                    project_worker=name == PROJECT_TOOL,
+                    errlog=subprocess.DEVNULL,
+                ) as client:
                     return await client.call_tool(
                         name, {k: v for k, v in arguments.items() if k != "profile"}
                     )
         except Exception:
             return error("environment_unavailable")
 
-    reject_unknown_tools(server, worker_tools.keys() | catalog_tools.keys())
+    reject_unknown_tools(server, worker_tools.keys() | catalog_tools.keys() | {PROJECT_TOOL})
 
     async def run():
         async with stdio_server() as (read, write):

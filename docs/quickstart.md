@@ -62,3 +62,52 @@ checkout exits with “Lab image has a mismatched source fingerprint.” An olde
 worker that omits the field reports “Lab image has a missing source fingerprint.”
 Rebuild the selected Docker target, inspect its new image ID, and reinstall the
 wheel from the same checkout.
+
+## Run a role from an Ansible project
+
+Prepare the `compat` profile and open [the example project](../examples/project).
+It installs a template, runs a handler and uses `ansible.posix.mount` to update
+a temporary fstab. Assemble the tool arguments from the files with Python.
+
+```python
+from pathlib import Path
+
+root = Path("examples/project")
+arguments = {
+    "profile": "compat",
+    "entrypoint": "site.yml",
+    "files": {
+        path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
+        for path in root.rglob("*") if path.is_file()
+    },
+    "args": ["--tags", "message", "--limit", "lab"],
+    "operation": "test",
+}
+```
+
+Pass this object to the catalog's `run_project` tool. Each call starts a fresh
+controller with a read-only root, private temporary storage and disabled
+networking. The inventory contains the local host `lab`. The test operation runs
+check, apply and repeat in the same container. The report includes phase
+counters, the source revision and the selected image ID. A changed repeat fails
+the test. Choose `preview` for a check-mode run or `apply` for one write.
+
+Project files are UTF-8 text. Paths are relative to the project root. The limit
+is 256 files and 2 MiB in total. The content revision includes every filename,
+its bytes and the entrypoint. Pass native ansible-playbook options as an array of argument tokens. The
+offline worker supports up to 256 tokens, each up to 8192 UTF-8 bytes. Runner
+receives each token intact, including quotes, whitespace and backslashes. A top-level `requirements.yml` can
+declare exact collection versions. The worker checks these against the selected
+profile before running. Additional modules from installed collections work
+through Ansible's normal plugin loader. Roles and plugins execute as code in
+the disposable controller. Supply projects from sources you trust.
+
+To select by version, call `prepare_environment` with the requested runtime
+and exact collection versions. For example, pass
+`{"python":"3.13.18","ansible_core":"2.20.12","collections":{"ansible.posix":"2.1.0"}}`.
+The catalog reuses matching operator profiles. For other versions it builds a Python slim image at the requested patch version and resolves the Harness wheel with the exact Ansible Core version. When it needs extra
+collections, a separate Docker build invokes Galaxy's dependency resolver.
+This preparation step needs network access to Galaxy. The receipt lists the
+resolved versions, including transitive dependencies. Use its `profile` for
+module documentation and runs. Repeated requests reuse the prepared image in
+the catalog session. Docker caches the build layers between sessions.
