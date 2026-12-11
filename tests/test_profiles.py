@@ -112,6 +112,7 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                 )
                 by_version = await client.call_tool("prepare_environment", selection)
                 self.assertEqual(by_version.structuredContent["profile"], "current")
+                tested_images = {}
                 ids = set()
                 revisions = set()
                 for profile in ("current", "compat"):
@@ -122,6 +123,7 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                     for field in ("python", "ansible_core", "ansible_runner", "collections"):
                         self.assertEqual(description[field], catalog[profile][field])
                     ids.add(description["environment_id"])
+                    tested_images[profile] = description["environment_id"]
                     module = (
                         "ansible.builtin.copy"
                         if profile == "current"
@@ -269,3 +271,6 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     reused.structuredContent["ansible_core"], catalog["current"]["ansible_core"]
                 )
+
+                if record := os.environ.get("HARNESS_TESTED_PROFILES"):
+                    Path(record).write_text(json.dumps(tested_images), encoding="utf-8")

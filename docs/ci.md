@@ -2,17 +2,20 @@
 
 The CI workflow is configured for pull requests, pushes to `main`, and manual dispatches on GitHub-hosted Ubuntu 24.04 x86-64. [Workflow configuration](../.github/workflows/ci.yml)
 
-Both matrix entries were verified locally on an Apple silicon Mac with Linux arm64 containers. Re-running the local build and test commands on 2026-12-09 passed all 46 tests on CPython 3.13.18 and the installed-launcher smoke test on CPython 3.12.16, without skips. Hosted verification is pending. Actions was enabled in the private repository when checked, with zero workflows registered and no copy of this workflow on `main`. Manual dispatch requires the workflow on the default branch. Standard hosted runner usage in a private repository depends on the plan and account policies. [Acceptance results](experiments.md#mcp-protocol-and-python-matrix) · [Manual workflow dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) · [GitHub Actions billing and usage](https://docs.github.com/en/actions/concepts/billing-and-usage)
+The hosted Python 3.13 job runs the installed-wheel suite and rejects skips.
+The Python 3.12 job exercises the installed launcher. PR checks include a real
+CLI comparison, an additional Python/Core pair, collection resolution and
+multi-host SSH tests on ephemeral targets. [Hosted installed-wheel run](https://github.com/ivaseeq/ansible-agent-harness/actions/runs/48786071088)
 
 | Check | What passes |
 |---|---|
-| Format and lint | Ruff 0.17.6 checks `harness` and `tests` in the 3.13.18 job. |
+| Format and lint | Ruff 0.17.6 checks `ansible_agent_harness`, `ci` and `tests` in the 3.13.18 job. |
 | Package | On CPython 3.12.16 and 3.13.18, the source distribution builds a wheel that installs into a clean environment using the lock. The checks verify GPL SPDX metadata and the exact `LICENSE` in both archives. |
 | Image and runtime | Both jobs launch the installed wheel outside the checkout and open an actual stdio session with the `current` image. The 3.12.16 job checks initialization, tool listing, and image identity. The 3.13.18 job runs the full suite, including catalog tests for both images. An empty suite, a skipped test, or a failure fails its job. |
 | Secret scan | Gitleaks 8.30.1 scans the Git index snapshot with its built-in rules. The step suppresses scanner output and fails on a finding or scanner error. |
 | Dependency audit | pip-audit 2.10.1 checks both Python marker branches of `requirements.lock` against PyPI advisories. Findings and incomplete audits fail the job. |
 
-CI uses `contents: read`, fixes action references to commit SHAs, and disables persisted checkout credentials. It runs with synthetic fixtures and keeps build outputs on the temporary runner. Manual release rehearsal prepares the candidate in the 3.13.18 job. Check both matrix results when assessing the rehearsal. [Release rehearsal](release.md) · [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use)
+CI uses `contents: read`, fixes action references to commit SHAs, and disables persisted checkout credentials. It runs with synthetic fixtures and uses temporary build directories. A manual release rehearsal preserves the tested candidate as a private Actions artifact. Check both matrix results when assessing the rehearsal. [Release rehearsal](release.md) · [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use)
 
 Use a local Docker Unix socket for the local rehearsal. Image preparation can fetch its pinned inputs. The installed stdio tests use disposable local workers and synthetic playbooks, with worker networking disabled. Record the platform reported by Docker alongside each tested image ID. The image-source check below applies to the recorded local Linux arm64 exports. A hosted x86-64 run and an audit of any x86-64 release images are separate evidence. [Laboratory acceptance](acceptance.md) · [Offline image-source check](audit/README.md#recover-and-verify-the-harness-source)
 

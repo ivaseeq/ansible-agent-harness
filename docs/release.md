@@ -1,6 +1,8 @@
 # Release rehearsal and licensing
 
-The release rehearsal builds and tests a candidate locally. The GitHub workflow also defines a temporary runner rehearsal, pending hosted verification. Publishing a GitHub Release, package, or image requires a separate owner decision after the checks below. [CI status](ci.md)
+GitHub Actions builds and tests a private candidate, exports the tested
+artifacts and records their digests. A separate manual workflow verifies
+the owner's signed decision before promotion. [CI checks](ci.md)
 
 ## Rehearse a release
 
@@ -44,3 +46,39 @@ uv pip compile pyproject.toml --group build --python-version 3.12 --universal \
 ## Licensing review before publication
 
 Harness source code is licensed under `GPL-3.0-or-later` as approved by the owner. The root `LICENSE` and package metadata record that choice. The audited sdist and wheel declare external dependencies and contain Harness source or modules and its license. Container images carry the Python base, Ansible, dependencies, and in `compat` a Galaxy collection. Before approving image distribution, complete the notice and corresponding-source review for every platform and digest selected for release. [Project license](../LICENSE) · [Third-party notices and audit evidence](third-party-notices.md)
+
+## Promoting a tested candidate
+
+Dispatch CI on the intended main commit with its package version. The
+`release-candidate` artifact carries the tested wheel, sdist, two OCI archives
+and a manifest. The artifact also contains per-image inventories of Debian source package versions, installed Python notice hashes, native extension hashes and embedded OpenSSL and LibYAML versions. A separate tar contains the exact Runner and Base64io source distributions, the upstream Base64io notice and GPL text. The native package archive includes the locked sdists and a map from each installed ELF extension to an exact matching upstream wheel member on the candidate platform. CI compares the installed callback, vendored Base64io and Runner license bytes with the reviewed fingerprints. CI extracts the image IDs from the successful catalog tests
+and checks the configuration digest in each exported archive. The CI run must
+finish successfully in both Python jobs.
+
+Review the filenames, digests, registry destinations and GitHub tag in
+`manifest.json`. Review the corresponding-source and notice archive against
+these exact platform images. Make the reviewed archive available to recipients
+at its approved HTTPS URL. The older arm64 audit documents different images.
+
+Configure the repository variable `RELEASE_OWNER_PUBLIC_KEY` with the owner's
+Ed25519 public key (type and base64 key). Configure the PyPI Trusted Publisher
+for this repository, `promote.yml` and the `release` environment. Protect the
+main branch and the release environment with the organization's deployment
+controls. Keep the private signing key with the release owner.
+
+The owner signs the following statement after reviewing the destination and
+digest of every artifact. These commands produce the signature input for the
+manual promotion workflow.
+
+```sh
+printf 'candidate=%s\nmanifest=%s\nsource_url=%s\nsource_sha256=%s\n' \
+  "$run_id" "$manifest_sha256" "$source_url" "$source_sha256" > statement
+ssh-keygen -Y sign -f "$owner_key" -n ansible-harness-release-v1 statement
+base64 < statement.sig | tr -d '\n'
+```
+
+Dispatch **Promote verified candidate** on the same main commit with the run ID,
+manifest digest, source URL, source digest and signature. Verification happens
+in a read-only job. The publication job consumes its checked bytes, preserves
+the approved OCI manifests, verifies PyPI's file digests and attaches the
+Python packages and signed receipt to the GitHub Release.
