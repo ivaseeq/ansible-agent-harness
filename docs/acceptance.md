@@ -1,6 +1,6 @@
 # Local lab acceptance
 
-This matrix maps OpenSpec scenarios to automated tests. The lab records document the test runs already completed. [OpenSpec requirements](../openspec/changes/design-agent-ansible-harness/specs/agent-ansible-runs/spec.md) · [Lab records](experiments.md)
+This matrix maps spec scenarios to automated tests. The lab records document the test runs already completed. [Requirements](spec-agent-ansible-runs.md) · [Lab records](experiments.md)
 
 ## End-to-end scenarios
 
@@ -53,4 +53,4 @@ HARNESS_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' ansible-agent-harn
 The fixed-image and CLI tests skip without `HARNESS_TEST_IMAGE`. The profile tests skip without `HARNESS_TEST_PROFILES=1`.
 
 - The CI matrix checks GPL metadata in the wheel and sdist and launches the installed stdio entry point outside the checkout on both CPython versions. A run on GitHub-hosted Ubuntu remains to be verified. [CI matrix](ci.md)
-- Protected CI permissions, independent reviewer authority, and production execution remain deployment criteria. [Approval record](approval.md) · [OpenSpec tasks](../openspec/changes/design-agent-ansible-harness/tasks.md)
+- Protected CI permissions, independent reviewer authority, and production execution remain deployment criteria. [Approval record](approval.md) · [Roadmap](roadmap.md)

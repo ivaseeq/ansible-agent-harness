@@ -29,7 +29,7 @@ Both profiles include `ansible.builtin`. Use a fixed local image ID or let the a
 
 - [Contributing](CONTRIBUTING.md) and [GitHub CI checks](docs/ci.md)
 - [Security policy](SECURITY.md), [changelog](CHANGELOG.md), and [release rehearsal and licensing](docs/release.md)
-- [OpenSpec requirements](openspec/changes/design-agent-ansible-harness/specs/agent-ansible-runs/spec.md), [design](openspec/changes/design-agent-ansible-harness/design.md), and [implementation tasks](openspec/changes/design-agent-ansible-harness/tasks.md)
+- [Requirements](docs/spec-agent-ansible-runs.md), [design](docs/design.md), and [implementation roadmap](docs/roadmap.md)
 - [Acceptance matrix](docs/acceptance.md) and [local MCP and CLI measurements](docs/ux-benchmark.md)
 - [Lab experiments](docs/experiments.md), [recorded observations](docs/observations.json), and [historical research](docs/research.md)
 - [Operator approval record](docs/approval.md) for recording a signed independent decision after a local retest. The current CI workflow tests the lab.

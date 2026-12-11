@@ -1,6 +1,6 @@
 # ADR 002 — Component precedents for the local lab
 
-**Accepted for the local lab · 9 December 2026.** Reuse the installed Ansible tools and MCP Python SDK. Adapt on-demand discovery, disposable execution, and established package and CI workflows to the local file fixture. Maintain the lab-specific scope policy, result checks, and acceptance tests in Harness. [Stack decision](adr-001-mcp-stack.md) · [OpenSpec design](../openspec/changes/design-agent-ansible-harness/design.md)
+**Accepted for the local lab · 9 December 2026.** Reuse the installed Ansible tools and MCP Python SDK. Adapt on-demand discovery, disposable execution, and established package and CI workflows to the local file fixture. Maintain the lab-specific scope policy, result checks, and acceptance tests in Harness. [Stack decision](adr-001-mcp-stack.md) · [Design](design.md)
 
 ## 1. Discovery and descriptions
 
