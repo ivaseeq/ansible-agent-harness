@@ -159,6 +159,8 @@ def run_snapshot(
             keys[name] = inputs[field + "/" + host].decode()
         variables.update(
             ansible_ssh_private_key_file="/tmp/credentials/" + name,
+            ansible_host_key_checking=True,
+            ansible_ssh_host_key_checking=True,
             ansible_ssh_common_args=f"-o HostKeyAlias={host} -o UserKnownHostsFile=/tmp/credentials/known_hosts "
             "-o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes",
         )
@@ -232,6 +234,8 @@ def worker():
     data = json.load(sys.stdin)
     if data["source"] != source_fingerprint():
         raise ValueError("Stale SSH worker")
+    # Runner otherwise injects False before the native SSH plugin builds its argv.
+    os.environ["ANSIBLE_HOST_KEY_CHECKING"] = "True"
     os.umask(0o077)
     Path("/tmp/home").mkdir(exist_ok=True)
     credentials = Path("/tmp/credentials")
