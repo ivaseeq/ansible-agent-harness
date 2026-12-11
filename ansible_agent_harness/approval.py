@@ -202,14 +202,22 @@ def trusted_retest(playbook, image):
 def stage(policy, playbook_path):
     raw = read_file(playbook_path, MAX_PLAYBOOK_BYTES)
     if policy.inventories is not None:
-        from .approved_project import read_request, run_snapshot
+        from .approved_project import read_request, review_targets, run_snapshot
 
         project, revision = read_request(raw, policy)
+        endpoints = review_targets(policy, project["hosts"])
         preview = run_snapshot(policy, project, preview=True)
         if preview["status"] != "passed":
             raise ApprovalError("Preview failed for the selected project and hosts.")
         return save_request(
-            policy, raw, {"project": project, "revision": revision, "preview": preview}
+            policy,
+            raw,
+            {
+                "project": project,
+                "revision": revision,
+                "selected_endpoints": endpoints,
+                "preview": preview,
+            },
         )
     try:
         playbook = strict_json(raw)

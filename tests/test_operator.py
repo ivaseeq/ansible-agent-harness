@@ -285,6 +285,8 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         statement.write_text(command(*prefix, "review", rid, "approve") + "\n")
         signed = json.loads(statement.read_text())["request"]
         self.assertEqual(signed["project"], project)
+        self.assertEqual(signed["selected_endpoints"]["one"]["apply_user"], "writer")
+        self.assertEqual(signed["selected_endpoints"]["one"]["preview_user"], "reader")
         command(
             "ssh-keygen",
             "-Y",

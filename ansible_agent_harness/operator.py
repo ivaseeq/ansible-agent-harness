@@ -68,7 +68,7 @@ def run_native(directory, inventory, entrypoint, args, *, cancel, include_output
             else:
                 truncated = True
         if include_output and isinstance(line := event.get("stdout"), str) and line:
-            line = line[-16384:]
+            line = line[-16384:].encode()[-16384:]
             tail.append(line)
             size += len(line) + 1
             while size > 65536:
@@ -116,7 +116,7 @@ def run_native(directory, inventory, entrypoint, args, *, cancel, include_output
         if report["status"] == "passed" and not hosts and informational.isdisjoint(args):
             report.update(status="failed", errors=[{"code": "no_host_outcomes"}])
         if include_output:
-            report["output_tail"] = "\n".join(tail)
+            report["output_tail"] = b"\n".join(tail).decode(errors="replace")
         return report
 
 

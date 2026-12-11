@@ -13,7 +13,9 @@ launcher also supports the original typed file-task tools.
 
 ## Installation
 
-Start from an authorized checkout with CPython, uv 0.13.13, and a local Docker Engine with Linux containers, BuildKit, and a Unix socket. The quickstart uses CPython 3.13.18. Local verification on an Apple silicon Mac with Linux arm64 containers passed the CPython 3.13.18 suite and the installed-launcher smoke test on CPython 3.12.16. The GitHub workflow targets Ubuntu 24.04 x86-64. See the CI documentation for hosted verification status. [uv](https://docs.astral.sh/uv/) · [Local and hosted CI checks](docs/ci.md)
+Install the launcher in the Python environment you use for Ansible. The
+quickstart uses CPython 3.13.18 and uv. The optional Docker lab requires
+Linux containers, BuildKit and a local Docker socket. [Quickstart](docs/quickstart.md) · [CI checks](docs/ci.md)
 
 | Lab profile | CPython | Ansible Core | Ansible Runner | Additional collections |
 |---|---|---|---|---|
