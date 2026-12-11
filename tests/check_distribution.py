@@ -21,7 +21,15 @@ def main(dist):
     source_license = (Path(__file__).resolve().parents[1] / "LICENSE").read_bytes()
     (wheel,) = dist.glob("*.whl")
     (sdist,) = dist.glob("*.tar.gz")
+    role = Path(__file__).resolve().parents[1] / "ansible_agent_harness/roles/harness_remote_venv"
+    members = [p for p in role.rglob("*") if p.suffix in {".py", ".yml"}]
     with ZipFile(wheel) as archive:
+        for p in members:
+            name = (
+                "ansible_agent_harness/roles/harness_remote_venv/" + p.relative_to(role).as_posix()
+            )
+            if archive.read(name) != p.read_bytes():
+                raise SystemExit(f"Packaged role differs: {name}")
         (metadata,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
         license_path = metadata.removesuffix("METADATA") + "licenses/LICENSE"
         check_license(
@@ -33,6 +41,11 @@ def main(dist):
         archive.extractfile(f"{root}/PKG-INFO") as metadata,
         archive.extractfile(f"{root}/LICENSE") as license_file,
     ):
+        for p in members:
+            name = f"{root}/ansible_agent_harness/roles/harness_remote_venv/{p.relative_to(role).as_posix()}"
+            with archive.extractfile(name) as member:
+                if member.read() != p.read_bytes():
+                    raise SystemExit(f"Source archive role differs: {name}")
         check_license(sdist.name, metadata.read(), license_file.read(), source_license)
     print(f"GPL-3.0-or-later metadata and LICENSE verified in {wheel.name} and {sdist.name}.")
 

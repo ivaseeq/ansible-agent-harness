@@ -6,3 +6,6 @@
 !ansible_agent_harness
 !ansible_agent_harness/*.py
 ansible_agent_harness/__pycache__
+
+!ansible_agent_harness/roles/**
+**/__pycache__

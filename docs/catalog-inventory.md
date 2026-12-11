@@ -55,3 +55,5 @@ An operator can also import an existing local Docker image by adding a catalog e
 ## Require a signature on a group
 
 Set a target entry to `{"approval_config":"/absolute/path/to/approval.json"}` to use the operator approval policy and its static SSH target snapshot. Set `operator.image` in that policy to `"prepared"` to authorize selection from catalog-prepared images. A literal digest pins the group to that one image. A successful MCP preview stages the exact project, native arguments, accounts, host aliases and image ID in the ledger and returns a `request_id`. Use the existing approval CLI to review and sign the statement. For an MCP-staged request the register command accepts `register REQUEST_ID STATEMENT SIGNATURE`; the canonical project bytes are already in the signed manifest. The apply tool requires the registered signature and returns the existing receipt on replay. [Approval workflow](approval.md)
+
+For a module that imports Python packages on the SSH node, opt into the bundled role and set the interpreter for those tasks. [Managed-host Python dependencies](managed-python.md)
