@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -82,7 +83,7 @@ def build_image(context, target):
     return image
 
 
-EXACT_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+EXACT_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}")
 COLLECTION_NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 
 
@@ -116,7 +117,43 @@ def select_environment(profiles, arguments):
         if entry["collections"].items() <= requested.items():
             key = hashlib.sha256(json.dumps([name, requested], sort_keys=True).encode()).hexdigest()
             return "resolved-" + key, name, requested
-    raise LookupError
+    key = hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
+    return "resolved-" + key, None, requested
+
+
+def build_runtime(context, python, core):
+    # Build the public runtime from the operator-owned project inputs. Keep the
+    # hashed dependencies of the stdio service and let pip resolve Core with the wheel.
+    with TemporaryDirectory() as work:
+        root = Path(work)
+
+        for name in ("pyproject.toml", "README.md", "LICENSE"):
+            shutil.copyfile(context / name, root / name)
+        shutil.copytree(
+            context / "ansible_agent_harness",
+            root / "ansible_agent_harness",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        fixed = []
+        omit = False
+        for line in (context / "requirements.lock").read_text().splitlines():
+            if line and not line[0].isspace() and not line.startswith("#"):
+                omit = line.startswith("ansible-core==")
+            if not omit:
+                fixed.append(line)
+        (root / "constraints.lock").write_text("\n".join(fixed) + "\n")
+        (root / "Dockerfile").write_text(
+            f"FROM python:{python}-slim AS runtime\n"
+            "WORKDIR /opt/harness\nCOPY constraints.lock .\n"
+            "RUN pip install --no-deps --only-binary=:all: --require-hashes -r constraints.lock\n"
+            "COPY pyproject.toml README.md LICENSE ./\nCOPY ansible_agent_harness ansible_agent_harness\n"
+            f"RUN pip install --only-binary=:all: --no-build-isolation . ansible-core=={core} && pip check\n"
+            "RUN mkdir -p /etc/ansible /opt/collections && touch /etc/ansible/ansible.cfg\n"
+            "ENV HOME=/tmp/home PYTHONDONTWRITEBYTECODE=1 ANSIBLE_CONFIG=/etc/ansible/ansible.cfg "
+            "ANSIBLE_NOCOLOR=1 ANSIBLE_COLLECTIONS_PATH=/opt/collections\n"
+            'USER 65532:65532\nENTRYPOINT ["ansible-harness"]\n'
+        )
+        return build_image(root, "runtime")
 
 
 def install_collections(base_image, collections):
@@ -206,18 +243,38 @@ def serve_catalog(profiles):
             definitions.append(tool)
         return definitions
 
-    async def prepare(profile, base, additions):
-        expected = {key: profiles[base][key] for key in VERSION_FIELDS}
+    async def prepare(profile, base, additions, request):
+        entry = profiles[base] if base else next(iter(profiles.values()))
+        expected = {key: entry[key] for key in VERSION_FIELDS}
+        if base is None:
+            expected.update(request)
         if additions:
             expected["collections"] = additions
         try:
-            image = await asyncio.to_thread(
-                build_image, profiles[base]["context"], profiles[base]["target"]
-            )
+            if base is None:
+                image = await asyncio.to_thread(
+                    build_runtime, entry["context"], request["python"], request["ansible_core"]
+                )
+            else:
+                image = await asyncio.to_thread(build_image, entry["context"], entry["target"])
             if additions:
                 image = await asyncio.to_thread(install_collections, image, additions)
         except subprocess.TimeoutExpired:
             return error("environment_build_timeout")
+        except subprocess.CalledProcessError as exc:
+            details = str(exc.stderr)
+            if any(
+                marker in details
+                for marker in (
+                    "ResolutionImpossible",
+                    "No matching distribution",
+                    "requires a different Python",
+                    "conflicting dependencies",
+                    "Failed to resolve the requested dependencies",
+                )
+            ):
+                return error("environment_version_conflict")
+            return error("environment_build_failed")
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             return error("environment_build_failed")
         try:
@@ -271,12 +328,10 @@ def serve_catalog(profiles):
                     profile, base, additions = select_environment(profiles, arguments)
                 except ValueError:
                     return error("invalid_tool_arguments")
-                except LookupError:
-                    return error("environment_version_conflict")
             if profile in prepared:
                 return {**prepared[profile], "profile": profile}
             if profile not in builds or builds[profile].done():
-                builds[profile] = asyncio.create_task(prepare(profile, base, additions))
+                builds[profile] = asyncio.create_task(prepare(profile, base, additions, arguments))
             return await asyncio.shield(builds[profile])
         if not isinstance(profile, str) or profile not in profiles and profile not in prepared:
             return error("unknown_environment_profile")

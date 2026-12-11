@@ -105,7 +105,7 @@ the disposable controller. Supply projects from sources you trust.
 To select by version, call `prepare_environment` with the requested runtime
 and exact collection versions. For example, pass
 `{"python":"3.13.18","ansible_core":"2.20.12","collections":{"ansible.posix":"2.1.0"}}`.
-The catalog chooses an operator-supplied Python/Core base. When it needs extra
+The catalog reuses matching operator profiles. For other versions it builds a Python slim image at the requested patch version and resolves the Harness wheel with the exact Ansible Core version. When it needs extra
 collections, a separate Docker build invokes Galaxy's dependency resolver.
 This preparation step needs network access to Galaxy. The receipt lists the
 resolved versions, including transitive dependencies. Use its `profile` for
