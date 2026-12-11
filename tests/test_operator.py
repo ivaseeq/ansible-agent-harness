@@ -207,3 +207,72 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(partial["status"], "failed")
             self.assertEqual(partial["hosts"]["two"]["dark"], 1)
             self.assertEqual(partial["hosts"]["one"]["ok"], 1)
+
+    def test_signed_project_claim_and_replay(self):
+        approval = str(Path(sysconfig.get_path("scripts")) / "ansible-harness-approval")
+        signer = self.root / "reviewer"
+        command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(signer))
+        state = self.root / "state"
+        state.mkdir(mode=0o700)
+        snapshot = self.root / "targets.json"
+        snapshot.write_text(json.dumps({"group": "managed", "hosts": ["one", "two"]}))
+        cfg = self.root / "approval.json"
+        cfg.write_text(
+            json.dumps(
+                {
+                    "state_dir": str(state),
+                    "target_snapshot": str(snapshot),
+                    "public_key": str(signer.with_suffix(".pub")),
+                    "principal": "reviewer",
+                    "ttl_seconds": 300,
+                    "operator": {
+                        "inventory": str(self.inventories["writer"]),
+                        "check_inventory": str(self.inventories["reader"]),
+                    },
+                }
+            )
+        )
+        prefix = [approval, "--config", str(cfg)]
+        request = self.root / "request.json"
+        project = {
+            "entrypoint": "site.yml",
+            "files": {"site.yml": self.play.read_text()},
+            "args": ["--force-handlers"],
+            "hosts": ["one"],
+        }
+        request.write_text(json.dumps(project))
+        rid = json.loads(command(*prefix, "stage", str(request)))["request_id"]
+        with self.assertRaises(subprocess.CalledProcessError):
+            command(*prefix, "execute", rid)
+        statement = self.root / "decision.json"
+        statement.write_text(command(*prefix, "review", rid, "approve") + "\n")
+        signed = json.loads(statement.read_text())["request"]
+        self.assertEqual(signed["project"], project)
+        command(
+            "ssh-keygen",
+            "-Y",
+            "sign",
+            "-f",
+            str(signer),
+            "-n",
+            "ansible-harness-approval-v1",
+            str(statement),
+        )
+        register = [*prefix, "register", rid, str(request), str(statement), str(statement) + ".sig"]
+        request.write_text(json.dumps({**project, "hosts": ["two"]}))
+        with self.assertRaises(subprocess.CalledProcessError):
+            command(*register)
+        request.write_text(json.dumps(project))
+        command(*register)
+        data = self.inventories["writer"].read_bytes()
+        self.inventories["writer"].write_bytes(data + b" ")
+        with self.assertRaises(subprocess.CalledProcessError):
+            command(*prefix, "execute", rid)
+        self.inventories["writer"].write_bytes(data)
+        first = json.loads(command(*prefix, "execute", rid))
+        self.assertEqual(first["status"], "passed", first)
+        self.assertEqual(first["hosts"]["one"]["changed"], 1)
+        self.assertEqual(
+            json.loads(command(*prefix, "execute", rid)), {**first, "delivery": "existing"}
+        )
+        command("docker", "exec", self.containers["two"], "test", "!", "-e", "/managed/value")

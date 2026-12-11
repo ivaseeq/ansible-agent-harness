@@ -1,8 +1,15 @@
 # Ansible Agent Harness
 
-An interactive stdio MCP server for exploring installed Ansible modules and testing ordinary Ansible playbooks in a local lab. An agent can choose an environment, look up the exact module documentation, validate arguments, and test a supported file change on a disposable target.
+Run Ansible playbooks over MCP with the same inventory, SSH identity and
+permissions you use at the command line. Start the stdio launcher with
+`--workspace /path/to/project --inventory /path/to/inventory`. The
+`run_playbook` tool executes the project's entrypoint through native Ansible
+Runner and accepts ordinary CLI arguments, roles, handlers and collections.
 
-The lab supports literal `ansible.builtin.copy` tasks on one disposable local target, with networking disabled during each run. Module discovery covers the installed collections, including modules the lab does not execute. Each run starts with an empty target and removes its temporary workspace afterward. The client receives the result and can explicitly save the YAML or export the result. Interactive calls do not write to Git.
+For an isolated test, launch with `--catalog examples/environments.json`.
+The catalog prepares the requested Python, Ansible Core and collection
+versions, then runs the project in a disposable container. The fixed-image
+launcher also supports the original typed file-task tools.
 
 ## Installation
 
