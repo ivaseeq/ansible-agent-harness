@@ -164,7 +164,7 @@ class Policy:
         return {
             "environment_id": self.image,
             **(
-                {"inventory_sha256": {k: digest(v) for k, v in self.inventories.items()}}
+                {"operator_input_sha256": {k: digest(v) for k, v in self.inventories.items()}}
                 if self.inventories is not None
                 else {}
             ),

@@ -31,10 +31,8 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.name = "ah-ssh-" + uuid4().hex[:12]
         image = command("docker", "build", "-q", str(ROOT / "tests/ssh"), timeout=300)
-        command("docker", "network", "create", "--internal", self.name)
+        self.network = command("docker", "network", "create", "--internal", self.name)
         self.addCleanup(command, "docker", "network", "rm", self.name)
-        for role in ("writer", "reader"):
-            command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.root / role))
         known = self.root / "known"
         hosts = {}
         self.containers = {}
@@ -43,7 +41,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             path.mkdir()
             command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path / "host"))
             for role in ("writer", "reader"):
-                (path / (role + ".pub")).write_bytes((self.root / (role + ".pub")).read_bytes())
+                key = self.root / f"{name}-{role}"
+                command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
+                (path / (role + ".pub")).write_bytes(key.with_suffix(".pub").read_bytes())
             target = command(
                 "docker",
                 "run",
@@ -90,10 +90,17 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 json.dumps(
                     {
                         "managed": {
-                            "hosts": hosts,
+                            "hosts": {
+                                name: {
+                                    **data,
+                                    "ansible_ssh_private_key_file": str(
+                                        self.root / f"{name}-{role}"
+                                    ),
+                                }
+                                for name, data in hosts.items()
+                            },
                             "vars": {
                                 "ansible_user": role,
-                                "ansible_ssh_private_key_file": str(self.root / role),
                                 "ansible_pipelining": True,
                             },
                         }
@@ -139,6 +146,11 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             preview = await run(preview=True)
             self.assertEqual(preview["status"], "passed", preview)
             self.assertEqual(set(preview["hosts"]), {"one", "two"})
+            self.assertEqual({item["host"] for item in preview["tasks"]}, {"one", "two"})
+            none = await run(args=["--limit", "absent"])
+            self.assertEqual(none["status"], "failed")
+            listed = await run(args=["--list-hosts"])
+            self.assertEqual(listed["status"], "passed")
             applied = await run()
             self.assertEqual(
                 {h: v["changed"] for h, v in applied["hosts"].items()}, {"one": 1, "two": 1}
@@ -216,6 +228,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         state.mkdir(mode=0o700)
         snapshot = self.root / "targets.json"
         snapshot.write_text(json.dumps({"group": "managed", "hosts": ["one", "two"]}))
+        image = command("docker", "build", "--target", "current-ssh", "-q", str(ROOT), timeout=360)
         cfg = self.root / "approval.json"
         cfg.write_text(
             json.dumps(
@@ -226,6 +239,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                     "principal": "reviewer",
                     "ttl_seconds": 300,
                     "operator": {
+                        "image": image,
+                        "network": self.network,
+                        "known_hosts": str(self.root / "known"),
                         "inventory": str(self.inventories["writer"]),
                         "check_inventory": str(self.inventories["reader"]),
                     },
@@ -234,9 +250,30 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         )
         prefix = [approval, "--config", str(cfg)]
         request = self.root / "request.json"
+        plays = json.loads(self.play.read_text())
+        protected_paths = [
+            str(signer),
+            str(state),
+            str(self.root / "one-writer"),
+            "/var/run/docker.sock",
+        ]
+        plays[0]["pre_tasks"] = [
+            {
+                "name": "Check supervisor isolation",
+                "ansible.builtin.assert": {
+                    "that": [
+                        "lookup('ansible.builtin.env', 'SSH_AUTH_SOCK') == ''",
+                        *[
+                            f"query('ansible.builtin.fileglob', {p!r}) | length == 0"
+                            for p in protected_paths
+                        ],
+                    ]
+                },
+            }
+        ]
         project = {
             "entrypoint": "site.yml",
-            "files": {"site.yml": self.play.read_text()},
+            "files": {"site.yml": json.dumps(plays)},
             "args": ["--force-handlers"],
             "hosts": ["one"],
         }
@@ -264,6 +301,13 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             command(*register)
         request.write_text(json.dumps(project))
         command(*register)
+        original = cfg.read_bytes()
+        changed = json.loads(original)
+        changed["operator"]["image"] = "sha256:" + "a" * 64
+        cfg.write_text(json.dumps(changed))
+        with self.assertRaises(subprocess.CalledProcessError):
+            command(*prefix, "execute", rid)
+        cfg.write_bytes(original)
         data = self.inventories["writer"].read_bytes()
         self.inventories["writer"].write_bytes(data + b" ")
         with self.assertRaises(subprocess.CalledProcessError):

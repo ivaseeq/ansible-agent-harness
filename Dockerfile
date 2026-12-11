@@ -21,3 +21,11 @@ RUN pip install --no-deps --no-build-isolation . && mkdir -p /etc/ansible /opt/c
 ENV HOME=/tmp/home PYTHONDONTWRITEBYTECODE=1 ANSIBLE_CONFIG=/etc/ansible/ansible.cfg ANSIBLE_NOCOLOR=1 ANSIBLE_COLLECTIONS_PATH=/opt/collections
 USER 65532:65532
 ENTRYPOINT ["ansible-harness"]
+
+FROM current AS current-ssh
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/* \
+    && echo 'harness:x:65532:65532:Harness:/tmp/home:/bin/sh' >> /etc/passwd
+USER 65532:65532
+
+FROM current AS default

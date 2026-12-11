@@ -1,35 +1,77 @@
-"""Snapshot project inputs for operators who require signed runs."""
+"""Immutable worker inputs for operator-approved SSH projects."""
 
-import hashlib
-import platform
+import asyncio
+import json
+import os
+import re
+import subprocess
 import sys
-from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
-from .approval import ApprovalError, canonical, operator_file, strict_json
+from .approval import IMAGE, ApprovalError, canonical, operator_file, strict_json
+from .client import docker_command, docker_local
 from .fingerprint import source_fingerprint
-from .operator import run_native
+from .operator import COUNTERS, run_native
 from .project import project_revision
 
 
+def host_variables(raw):
+    inventory = strict_json(raw)
+    if not isinstance(inventory, dict) or len(inventory) != 1:
+        raise ApprovalError("Use a static JSON inventory with one host group.")
+    group, entry = next(iter(inventory.items()))
+    hosts = {h: {**entry.get("vars", {}), **v} for h, v in entry["hosts"].items()}
+    if not hosts or any(
+        not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}", name) for name in hosts
+    ):
+        raise ApprovalError("Invalid protected inventory alias.")
+    return group, hosts
+
+
 def load_runtime(config):
-    if not isinstance(config, dict) or set(config) != {"inventory", "check_inventory"}:
-        raise ApprovalError("Provide the apply and preview inventory files.")
-    snapshots = {}
-    for name, value in config.items():
-        path = Path(value)
+    if not isinstance(config, dict) or set(config) != {
+        "image",
+        "network",
+        "inventory",
+        "check_inventory",
+        "known_hosts",
+    }:
+        raise ApprovalError(
+            "Provide a pinned SSH image, Docker network ID, inventories and known_hosts."
+        )
+    if not IMAGE.fullmatch(config["image"]) or not re.fullmatch(r"[0-9a-f]{64}", config["network"]):
+        raise ApprovalError("Pin the image and Docker network by full ID.")
+    inputs = {"network": config["network"].encode()}
+    identities = set()
+    for field in ("inventory", "check_inventory", "known_hosts"):
+        path = Path(config[field])
         if not path.is_absolute():
-            raise ApprovalError("Provide absolute inventory paths.")
-        snapshots[name] = operator_file(path)
-    environment = {
-        "python": platform.python_version(),
-        "executable": sys.executable,
-        "core": version("ansible-core"),
-        "runner": version("ansible-runner"),
-        "harness_source": source_fingerprint(),
-    }
-    return "operator:" + hashlib.sha256(canonical(environment)).hexdigest(), snapshots
+            raise ApprovalError("Use absolute operator paths.")
+        inputs[field] = operator_file(path)
+        if field == "known_hosts":
+            continue
+        _, hosts = host_variables(inputs[field])
+        for host, variables in hosts.items():
+            key = Path(variables["ansible_ssh_private_key_file"])
+            if not key.is_absolute() or key.lstat().st_mode & 0o077:
+                raise ApprovalError("Use an absolute path to a private SSH identity.")
+            private = operator_file(key)
+            public = subprocess.run(
+                ["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", str(key)],
+                check=True,
+                capture_output=True,
+                timeout=5,
+            ).stdout.split()[:2]
+            identity = tuple(public)
+            if identity in identities:
+                raise ApprovalError(
+                    "Use distinct SSH identities for each protected host and access level."
+                )
+            identities.add(identity)
+            inputs[field + "/" + host] = private
+    return config["image"], inputs
 
 
 def read_request(raw, policy):
@@ -55,19 +97,99 @@ def read_request(raw, policy):
 
 
 def run_snapshot(policy, project, *, preview):
-    with TemporaryDirectory(prefix="approved-project-") as tmp:
+    inputs = policy.inventories
+    field = "check_inventory" if preview else "inventory"
+    group, hosts = host_variables(inputs[field])
+    if not set(project["hosts"]) <= hosts.keys():
+        raise ApprovalError("The selected hosts must exist in both inventories.")
+    selected = {h: dict(hosts[h]) for h in project["hosts"]}
+    keys = {}
+    for i, (host, variables) in enumerate(selected.items()):
+        name = f"key-{i}"
+        keys[name] = inputs[field + "/" + host].decode()
+        variables.update(
+            ansible_ssh_private_key_file="/tmp/credentials/" + name,
+            ansible_ssh_common_args=f"-o HostKeyAlias={host} -o UserKnownHostsFile=/tmp/credentials/known_hosts "
+            "-o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes",
+        )
+    payload = {
+        "project": project,
+        "keys": keys,
+        "known_hosts": inputs["known_hosts"].decode(),
+        "inventory": {group: {"hosts": selected}},
+        "preview": preview,
+        "source": source_fingerprint(),
+    }
+    name = "ah-approved-" + uuid4().hex
+    command = docker_command(policy.image)
+    command[command.index("--network=none")] = "--network=" + inputs["network"].decode()
+    command[-1:-1] = ["--name", name, "--log-driver=none", "--entrypoint", "python"]
+    command += ["-I", "-m", "ansible_agent_harness.approved_project"]
+
+    async def collect():
+        process = await asyncio.create_subprocess_exec(
+            *command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
+        try:
+            async with asyncio.timeout(240):
+                process.stdin.write(canonical(payload))
+                await process.stdin.drain()
+                process.stdin.close()
+                output = bytearray()
+                while part := await process.stdout.read(16384):
+                    output.extend(part)
+                    if len(output) > 131072:
+                        raise ApprovalError("Worker response exceeded the output limit.")
+                if await process.wait() != 0:
+                    raise ApprovalError("The pinned SSH worker did not complete.")
+                return strict_json(bytes(output))
+        finally:
+            if process.returncode is None:
+                subprocess.run([*docker_local(), "rm", "-f", name], capture_output=True, timeout=15)
+                await process.wait()
+
+    report = asyncio.run(collect())
+    raw = report["hosts"]
+    if not isinstance(raw, dict) or set(raw) - selected.keys():
+        raise ApprovalError("Unexpected SSH host in the worker recap.")
+    for counters in raw.values():
+        if set(counters) != set(COUNTERS) or not all(
+            type(n) is int and 0 <= n < 2**31 for n in counters.values()
+        ):
+            raise ApprovalError("Invalid SSH recap.")
+    passed = (
+        report["status"] == "passed"
+        and raw.keys() == selected.keys()
+        and all(not (c["failures"] or c["dark"]) for c in raw.values())
+    )
+    return {"status": "passed" if passed else "failed", "hosts": raw}
+
+
+def worker():
+    data = json.load(sys.stdin)
+    if data["source"] != source_fingerprint():
+        raise ValueError("Stale SSH worker")
+    os.umask(0o077)
+    Path("/tmp/home").mkdir(exist_ok=True)
+    credentials = Path("/tmp/credentials")
+    credentials.mkdir()
+    for name, value in data["keys"].items():
+        (credentials / name).write_text(value)
+    (credentials / "known_hosts").write_text(data["known_hosts"])
+    project = data["project"]
+    with TemporaryDirectory() as tmp:
         root = Path(tmp) / "project"
         for name, value in project["files"].items():
-            dest = root / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(value.encode())
-        inventory = Path(tmp) / "inventory.yml"
-        inventory.write_bytes(policy.inventories["check_inventory" if preview else "inventory"])
-        args = ["--check", "--diff"] if preview else []
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value.encode())
+        inventory = Path(tmp) / "inventory.json"
+        inventory.write_bytes(canonical(data["inventory"]))
+        args = ["--check", "--diff"] if data["preview"] else []
         args += [*project["args"], "--limit", ",".join(project["hosts"])]
-        report = run_native(root, inventory, project["entrypoint"], args, cancel=lambda: False)
-        if set(report["hosts"]) != set(project["hosts"]):
-            report["status"] = "failed"
-        # Preserve only operator-declared aliases and recap counters in the audit ledger.
-        report["hosts"] = {h: report["hosts"][h] for h in project["hosts"] if h in report["hosts"]}
-        return report
+        result = run_native(root, inventory, project["entrypoint"], args, cancel=lambda: False)
+        print(json.dumps({"status": result["status"], "hosts": result["hosts"]}))
+
+
+if __name__ == "__main__":
+    worker()
