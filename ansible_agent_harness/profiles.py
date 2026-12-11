@@ -267,7 +267,7 @@ def serve_catalog(profiles):
             return error("environment_build_timeout")
         except subprocess.CalledProcessError as exc:
             details = str(exc.stderr)
-            if any(
+            if (base is None or additions) and any(
                 marker in details
                 for marker in (
                     "ResolutionImpossible",
