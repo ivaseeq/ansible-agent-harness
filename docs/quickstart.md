@@ -94,8 +94,9 @@ the test. Choose `preview` for a check-mode run or `apply` for one write.
 
 Project files are UTF-8 text. Paths are relative to the project root. The limit
 is 256 files and 2 MiB in total. The content revision includes every filename,
-its bytes and the entrypoint. Supported options are `--tags`, `--skip-tags` and
-`--limit`, each followed by one argument. A top-level `requirements.yml` can
+its bytes and the entrypoint. Pass native ansible-playbook options as an array of argument tokens. The
+offline worker supports up to 256 tokens, each up to 8192 UTF-8 bytes. Runner
+receives each token intact, including quotes, whitespace and backslashes. A top-level `requirements.yml` can
 declare exact collection versions. The worker checks these against the selected
 profile before running. Additional modules from installed collections work
 through Ansible's normal plugin loader. Roles and plugins execute as code in

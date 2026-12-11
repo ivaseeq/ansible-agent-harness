@@ -19,12 +19,7 @@ class ProjectInputsTest(unittest.TestCase):
         for path in ("../site", "/home", "a//b", "a/./b", "boot.yml/nested"):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 project_revision({"boot.yml": "", path: ""}, "boot.yml")
-        for args in (
-            ["-i", "inventory"],
-            ["--limit", "@file"],
-            ["--tags"],
-            ["--tags", "x", "--tags", "x"],
-        ):
+        for args in ("--help", [None], ["a\x00b"], [""] * 257):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 project_args(args)
 

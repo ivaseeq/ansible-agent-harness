@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sysconfig
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import McpError
+
+from ansible_agent_harness.client import docker_command
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -164,12 +167,27 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                         for p in directory.rglob("*")
                         if p.is_file()
                     }
+                    literal = 'price=$5, quote="hi", slash=\\tmp\nsecond line'
+                    files["roles/message/tasks/main.yml"] += (
+                        "\n- name: Check exact variable bytes\n  ansible.builtin.assert:\n    that: fixture_text == expected_text\n"
+                    )
+                    files["roles/message/defaults/main.yml"] = json.dumps(
+                        {"expected_text": literal}
+                    )
                     native_args = {
                         **args,
                         "files": files,
                         "entrypoint": "site.yml",
                         "operation": "test",
-                        "args": ["--tags", "message", "--limit", "lab"],
+                        "args": [
+                            "--tags",
+                            "message",
+                            "--limit",
+                            "lab",
+                            "--force-handlers",
+                            "--extra-vars",
+                            json.dumps({"fixture_text": literal}, ensure_ascii=False),
+                        ],
                     }
                     native = await client.call_tool("run_project", native_args)
                     if profile == "compat":
@@ -180,6 +198,19 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                         )
                         self.assertEqual([item["counts"]["changed"] for item in phases], [3, 3, 0])
                         self.assertNotIn("price=", native.model_dump_json())
+                        command = docker_command(description["environment_id"])
+                        command[-1:-1] = ["--entrypoint", "python"]
+                        direct = subprocess.run(
+                            [*command, "-I", "-c", (ROOT / "tests/project_cli.py").read_text()],
+                            input=json.dumps(native_args),
+                            capture_output=True,
+                            text=True,
+                            timeout=150,
+                        )
+                        self.assertEqual(direct.returncode, 0, direct.stderr)
+                        self.assertEqual(
+                            [item["counts"] for item in phases], json.loads(direct.stdout)
+                        )
                     else:
                         self.assertTrue(native.isError)
                         self.assertEqual(

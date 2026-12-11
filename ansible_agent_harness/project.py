@@ -14,7 +14,6 @@ import ansible_runner
 from .playbook import MAX_PLAYBOOK_BYTES, load_playbook
 
 OPERATIONS = {"preview": ("check",), "apply": ("apply",), "test": ("check", "apply", "repeat")}
-ARGUMENTS = {"--tags", "--skip-tags", "--limit"}
 PROPERTIES = {
     "files": {
         "type": "object",
@@ -24,7 +23,7 @@ PROPERTIES = {
     },
     "entrypoint": {"type": "string"},
     "operation": {"enum": list(OPERATIONS)},
-    "args": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+    "args": {"type": "array", "items": {"type": "string"}, "maxItems": 256},
 }
 
 
@@ -57,21 +56,12 @@ def project_revision(files, entrypoint):
 
 
 def project_args(args):
-    if not isinstance(args, list) or len(args) % 2 or len(args) > 6:
+    if not isinstance(args, list) or len(args) > 256:
         raise ValueError
-    seen = set()
-    for flag, value in zip(args[::2], args[1::2], strict=True):
-        if not isinstance(flag, str) or flag not in ARGUMENTS or flag in seen:
-            raise ValueError
-        if (
-            not isinstance(value, str)
-            or not value
-            or len(value) > 512
-            or value.startswith(("-", "@"))
-            or "\x00" in value
-        ):
-            raise ValueError
-        seen.add(flag)
+    if not all(
+        isinstance(arg, str) and len(arg.encode()) <= 8192 and "\x00" not in arg for arg in args
+    ):
+        raise ValueError
     return args
 
 
@@ -149,8 +139,10 @@ def run_project(arguments, environment, cancelled):
                 return False
 
             options = ["--check", "--diff", *args] if phase == "check" else args
+            private = root / phase
+            private.mkdir(mode=0o700)
             result = ansible_runner.run(
-                private_data_dir=str(root / phase),
+                private_data_dir=str(private),
                 project_dir=str(project),
                 playbook=entrypoint,
                 inventory=inventory,
