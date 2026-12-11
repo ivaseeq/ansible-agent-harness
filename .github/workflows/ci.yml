@@ -182,8 +182,14 @@ jobs:
             [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
             tag="ansible-agent-harness:$RELEASE_VERSION-$profile"
             docker tag "$image" "$tag"
-            skopeo copy "docker-daemon:$tag" "oci-archive:$work/$profile.oci.tar"
-            [[ $(skopeo inspect --raw "oci-archive:$work/$profile.oci.tar" | jq -r .config.digest) == "$image" ]]
+            saved="$RUNNER_TEMP/$profile.docker.tar"
+            docker image save "$tag" -o "$saved"
+            config_path=$(tar -xOf "$saved" manifest.json | jq -er 'select(length==1) | .[0].Config')
+            config=$(tar -xOf "$saved" "$config_path" | sha256sum | cut -d' ' -f1)
+            skopeo copy "docker-archive:$saved" "oci-archive:$work/$profile.oci.tar"
+            [[ $(skopeo inspect --raw "oci-archive:$work/$profile.oci.tar" | jq -r .config.digest) == "sha256:$config" ]]
+            echo "$profile: tested Docker ID $image, configuration sha256:$config" >> "$GITHUB_STEP_SUMMARY"
+            rm "$saved"
           done
           python3 ci/release_candidate.py "$work" "$RELEASE_VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > "$work/manifest.json"
           cat "$work/manifest.json" >> "$GITHUB_STEP_SUMMARY"
