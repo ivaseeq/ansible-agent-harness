@@ -30,7 +30,12 @@ def manifest(directory, version, commit, repo):
         "files": {},
         "images": {},
     }
-    for name in [wheel, source, "current.oci.tar", "compat.oci.tar"]:
+    names = {wheel, source, "current.oci.tar", "compat.oci.tar"}
+    if {p.name for p in directory.iterdir()} - {"manifest.json"} != names:
+        raise ValueError("Candidate files differ from the release manifest")
+    for name in sorted(names):
+        if (directory / name).is_symlink() or not (directory / name).is_file():
+            raise ValueError("Candidate artifact must be a regular file")
         result["files"][name] = file_digest(directory / name)
     for profile in ("current", "compat"):
         archive = "oci-archive:" + str(directory / f"{profile}.oci.tar")

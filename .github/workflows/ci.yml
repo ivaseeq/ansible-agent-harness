@@ -186,7 +186,7 @@ jobs:
             docker image save "$tag" -o "$saved"
             config_path=$(tar -xOf "$saved" manifest.json | jq -er 'select(length==1) | .[0].Config')
             config=$(tar -xOf "$saved" "$config_path" | sha256sum | cut -d' ' -f1)
-            skopeo copy "docker-archive:$saved" "oci-archive:$work/$profile.oci.tar"
+            skopeo copy --preserve-digests "oci-archive:$saved" "oci-archive:$work/$profile.oci.tar"
             [[ $(skopeo inspect --raw "oci-archive:$work/$profile.oci.tar" | jq -r .config.digest) == "sha256:$config" ]]
             echo "$profile: tested Docker ID $image, configuration sha256:$config" >> "$GITHUB_STEP_SUMMARY"
             rm "$saved"
