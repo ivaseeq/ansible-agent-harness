@@ -28,15 +28,21 @@ PACKAGE_LIST = (
 )
 
 
+class PreparationError(ValueError):
+    """A failure safe to show without package URLs or credentials."""
+
+
 def private_dir(path, create):
     if create:
         path.mkdir(mode=0o700, exist_ok=True)
     if path.is_symlink():
-        raise ValueError("A project environment directory is a symlink.")
+        raise PreparationError("A project environment directory is a symlink.")
     if path.exists():
         info = path.stat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError("The SSH user must own the private environment directory (0700).")
+            raise PreparationError(
+                "The SSH user must own the private environment directory (0700)."
+            )
 
 
 def run(args, stage, pip_settings=None):
@@ -53,7 +59,7 @@ def run(args, stage, pip_settings=None):
         args, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=300
     )
     if result.returncode:
-        raise ValueError(f"{stage} failed (exit {result.returncode}).")
+        raise PreparationError(f"{stage} failed (exit {result.returncode}).")
     return result.stdout
 
 
@@ -107,7 +113,7 @@ def current(root, key):
     except FileNotFoundError:
         return None
     if not re.fullmatch(r"env-[a-zA-Z0-9_-]+", generation):
-        raise ValueError("The current generation points outside its project directory.")
+        raise PreparationError("The current generation points outside its project directory.")
     active = root / generation
     private_dir(active, False)
     python = active / "bin/python"
@@ -130,7 +136,7 @@ def bootstrap(url, cache):
         with urlopen(url, timeout=60) as response, path.open("wb") as out:
             shutil.copyfileobj(response, out)
         if hashlib.sha256(path.read_bytes()).hexdigest() != BOOTSTRAP_SHA:
-            raise ValueError("The virtualenv bootstrap file has an unexpected digest.")
+            raise PreparationError("The virtualenv bootstrap file has an unexpected digest.")
         os.replace(path, target)
     finally:
         path.unlink(missing_ok=True)
@@ -199,7 +205,7 @@ def build(root, key, requirements, bootstrap_url):
 def prepare(module):
     project = module.params["project"]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", project):
-        raise ValueError(
+        raise PreparationError(
             "Use a project name of 1–64 ASCII letters, digits, underscores or hyphens."
         )
     account = pwd.getpwuid(os.getuid())
@@ -239,7 +245,7 @@ def main():
         argument_spec={
             "project": {"type": "str", "required": True},
             "requirements": {"type": "str", "required": True, "no_log": True},
-            "bootstrap_url": {"type": "str", "required": True},
+            "bootstrap_url": {"type": "str", "required": True, "no_log": True},
         },
         supports_check_mode=True,
     )
@@ -249,7 +255,7 @@ def main():
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         module.fail_json(
             msg=str(exc)
-            if isinstance(exc, ValueError)
+            if isinstance(exc, PreparationError)
             else "Remote Python environment preparation failed."
         )
     module.exit_json(**result)
