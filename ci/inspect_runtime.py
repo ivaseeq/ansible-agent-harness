@@ -18,6 +18,7 @@ def checksum(path):
 
 packages = {}
 native = {}
+wheel_tags = {}
 licenses = {}
 runner = {}
 for distribution in metadata.distributions():
@@ -30,6 +31,11 @@ for distribution in metadata.distributions():
         if ".so" in path.name:
             with path.open("rb") as stream:
                 if stream.read(4) == b"\x7fELF":
+                    wheel_tags[name] = [
+                        line.removeprefix("Tag: ")
+                        for line in distribution.read_text("WHEEL").splitlines()
+                        if line.startswith("Tag: ")
+                    ]
                     native[str(member)] = {"distribution": name, "sha256": checksum(path)}
         if member.name.upper().startswith(("COPYING", "LICENSE", "NOTICE")):
             licenses[str(member)] = checksum(path)
@@ -52,6 +58,7 @@ print(
             "python": platform.python_version(),
             "distributions": packages,
             "native_python_extensions": native,
+            "native_wheel_tags": wheel_tags,
             "installed_python_notice_hashes": licenses,
             "runner": runner,
             "cryptography_openssl": backend.openssl_version_text(),

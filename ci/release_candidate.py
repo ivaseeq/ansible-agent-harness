@@ -38,6 +38,7 @@ def manifest(directory, version, commit, repo):
         "current-runtime.json",
         "compat-runtime.json",
         "runner-source-notices.tar",
+        "native-package-sources.tar",
     }
     if {p.name for p in directory.iterdir()} - {"manifest.json"} != names:
         raise ValueError("Candidate files differ from the release manifest")

@@ -193,6 +193,7 @@ jobs:
             echo "$profile: tested Docker ID $image, configuration sha256:$config" >> "$GITHUB_STEP_SUMMARY"
             rm "$saved"
           done
+          "$RUNNER_TEMP/harness-venv/bin/python" -I ci/native_sources.py "$work"
           python3 ci/runner_notices.py "$work/runner-source-notices.tar"
           python3 ci/release_candidate.py "$work" "$RELEASE_VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > "$work/manifest.json"
           cat "$work/manifest.json" >> "$GITHUB_STEP_SUMMARY"

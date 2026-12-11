@@ -49,7 +49,7 @@ Harness source code is licensed under `GPL-3.0-or-later` as approved by the owne
 
 Dispatch CI on the intended main commit with its package version. The
 `release-candidate` artifact carries the tested wheel, sdist, two OCI archives
-and a manifest. The artifact also contains per-image inventories of Debian source package versions, installed Python notice hashes, native extension hashes and embedded OpenSSL and LibYAML versions. A separate tar contains the exact Runner and Base64io source distributions, the upstream Base64io notice and GPL text. CI compares the installed callback, vendored Base64io and Runner license bytes with the reviewed fingerprints. CI extracts the image IDs from the successful catalog tests
+and a manifest. The artifact also contains per-image inventories of Debian source package versions, installed Python notice hashes, native extension hashes and embedded OpenSSL and LibYAML versions. A separate tar contains the exact Runner and Base64io source distributions, the upstream Base64io notice and GPL text. The native package archive includes the locked sdists and a map from each installed ELF extension to an exact matching upstream wheel member on the candidate platform. CI compares the installed callback, vendored Base64io and Runner license bytes with the reviewed fingerprints. CI extracts the image IDs from the successful catalog tests
 and checks the configuration digest in each exported archive. The CI run must
 finish successfully in both Python jobs.
 

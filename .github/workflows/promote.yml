@@ -39,6 +39,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.verify.outputs.version }}
+      approved_id: ${{ steps.freeze.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -80,7 +81,8 @@ jobs:
           mkdir -p approved/python
           mv candidate/*.whl candidate/*.tar.gz approved/python/
           mv candidate/*.tar candidate/*.json statement signature approved/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: freeze
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: approved-${{ github.run_attempt }}
           path: approved/
@@ -99,7 +101,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: approved-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.verify.outputs.approved_id }}
+          merge-multiple: true
           path: approved
       - name: Recheck publication inputs
         env:
@@ -120,6 +123,11 @@ jobs:
           for profile in current compat; do
             destination=$(jq -er --arg p "$profile" '.images[$p].destination' approved/manifest.json)
             digest=$(jq -er --arg p "$profile" '.images[$p].digest' approved/manifest.json)
+            if present=$(skopeo inspect --format '{{.Digest}}' "docker://$destination" 2>inspect-error); then
+              [[ "$present" == "$digest" ]] || { echo "Release tag already points to a different digest"; exit 1; }
+              continue
+            fi
+            grep -Eqi 'manifest unknown|name unknown|manifest_unknown|name_unknown' inspect-error || { cat inspect-error >&2; exit 1; }
             skopeo copy --preserve-digests "oci-archive:approved/$profile.oci.tar" "docker://$destination"
             [[ $(skopeo inspect --format '{{.Digest}}' "docker://$destination") == "$digest" ]]
           done
@@ -137,5 +145,5 @@ jobs:
             "https://pypi.org/pypi/ansible-agent-harness/$VERSION/json" > pypi.json
           jq -e --slurpfile m approved/manifest.json \
             '(.urls | map({key:.filename,value:.digests.sha256}) | from_entries) == ($m[0].files | with_entries(select(.key|endswith(".whl") or endswith(".tar.gz"))))' pypi.json
-          gh release create "v$VERSION" approved/python/* approved/*.json approved/runner-source-notices.tar approved/statement approved/signature \
+          gh release create "v$VERSION" approved/python/* approved/*.json approved/runner-source-notices.tar approved/native-package-sources.tar approved/statement approved/signature \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file approved/statement
