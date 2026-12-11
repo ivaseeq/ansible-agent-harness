@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
-from .approval import IMAGE, ApprovalError, canonical, operator_file, strict_json
+from .approval import IMAGE, ApprovalError, operator_file, strict_json
 from .client import docker_command, docker_local
 from .fingerprint import source_fingerprint
 from .operator import COUNTERS, run_native
