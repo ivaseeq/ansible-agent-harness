@@ -1,6 +1,6 @@
 # Quickstart
 
-Run these commands from an authorized checkout with [uv 0.13.13](https://github.com/astral-sh/uv/releases/tag/0.13.13) and a local Docker Engine with Linux containers, BuildKit, and a Unix socket. The dependency install and image build need access to the package and base-image sources. Lab runs use containers with networking disabled.
+Run these commands from an authorized checkout with [uv 0.13.13](https://github.com/astral-sh/uv/releases/tag/0.13.13) for the operator launcher. The optional container lab also needs a local Docker Engine with Linux containers, BuildKit and a Unix socket. The dependency install and image build need access to the package and base-image sources. Lab runs use containers with networking disabled.
 
 ## Install the stdio launcher
 
@@ -11,6 +11,35 @@ uv pip install --python .venv/bin/python --default-index https://pypi.org/simple
 uv pip install --offline --python .venv/bin/python --no-deps --no-build-isolation .
 uv pip check --python .venv/bin/python
 ```
+
+## Run your existing Ansible checkout
+
+Use this MCP server entry with your own paths. Install the launcher in the
+Python environment used by your project. Existing system OpenSSH configuration,
+agent credentials, inventory variables and Ansible plugins work as they do for
+the operator account. Configure the MCP client to pass your usual environment,
+including `SSH_AUTH_SOCK` or `ANSIBLE_CONFIG` when your setup uses them.
+
+```json
+{
+  "command": "/absolute/path/to/.venv/bin/ansible-harness-stdio",
+  "args": ["--workspace", "/absolute/path/to/project", "--inventory", "/absolute/path/to/inventory.yml"]
+}
+```
+
+Call `run_playbook` with
+`{"entrypoint":"site.yml","args":["--tags","deploy","--limit","web"]}`.
+Native playbooks can use `shell`, `command`, roles, collections and ordinary
+Ansible CLI options. The tool returns Runner's status, exit code and per-host
+recap. For troubleshooting, set `include_output` to true to return the final
+64 KiB of native output. The output can include task arguments and diffs.
+
+Set `preview` to true for `--check --diff`. To run previews as a separate SSH
+account on the same nodes, add `--check-inventory /path/to/preview.yml` to the
+launcher arguments. Configure that account's OS permissions for read access
+to managed resources and a writable temporary directory for Ansible. Tasks
+can override check mode. With no separate inventory, preview uses the normal
+operator inventory and permissions.
 
 ## Connect with a fixed image
 

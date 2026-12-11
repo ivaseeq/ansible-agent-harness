@@ -61,3 +61,56 @@ After a failure before commit, a still-valid decision can be submitted again. Af
 ```
 
 The unit tests use temporary Ed25519 keys, OpenSSH, and a temporary SQLite database. They substitute controlled responses from the lab client. The E2E suite also runs the stdio retest with a pinned local image. Review independence, protected CI permissions, package delivery, and ledger durability depend on the operator's deployment. [CI checks and commands](ci.md)
+
+## Optional approval for operator projects
+
+The workspace launcher runs directly with the operator's normal permissions.
+For a separately approved job, use the approval CLI and a private ledger.
+Build the protected SSH worker with `docker build --target current-ssh -q .`.
+Use the same configuration fields as above and replace the top-level `image`
+field with this object.
+
+```json
+{
+  "operator": {
+    "image": "sha256:<full-local-image-id>",
+    "network": "<full-docker-network-id>",
+    "inventory": "/absolute/apply.json",
+    "check_inventory": "/absolute/preview.json",
+    "known_hosts": "/absolute/known_hosts"
+  }
+}
+```
+
+Use static JSON inventories with one named group, `hosts` and optional group
+`vars`. Specify `ansible_user`, `ansible_host` and an absolute
+`ansible_ssh_private_key_file` for each host. Give each host distinct preview
+and write identities and pin its host key under its inventory alias in
+`known_hosts`. The network must give the worker SSH connectivity to those
+endpoints. The operator controls access to the network and the managed files.
+
+The supervisor starts a fresh nonroot container with a read-only root and
+sends the project, selected inventory entries and the selected phase's keys
+over stdin. The worker stores them in temporary memory-backed storage. The
+signing key, decision ledger, host filesystem and Docker socket stay with
+their owners. The statement binds the immutable worker image, including
+installed collection code, and the digests of the operator inputs.
+
+Stage a JSON request with `files` (project-relative paths mapped to UTF-8 file
+contents), `entrypoint`, `args` (individual CLI tokens) and `hosts` (aliases in
+the operator's target snapshot). Staging previews the project as the preview
+account. Review and sign the resulting statement using the existing
+`stage`, `review` and `register` commands. The statement contains the exact
+project, arguments, requested hosts, inventory digests and runtime identifier.
+
+Run `ansible-harness-approval --config policy.json execute REQUEST_ID` to
+apply the approved project. A committed SQLite claim precedes execution.
+A repeated delivery returns the recorded receipt. An interrupted execution
+with a claim and no receipt requires checking the actual hosts before issuing
+a fresh approval. Failed and partial recaps are retained.
+
+The operator reviews trusted Ansible code, including delegation and connection
+settings. The selected aliases become the native host limit. Project code
+and installed plugins execute with the chosen account's privileges. The
+ledger records the decision and the run. OS and SSH configuration determine
+what that account can access.

@@ -2,6 +2,28 @@
 
 Connect over stdio with `ansible-harness-stdio`. Initialize the session and call `tools/list` for the live input schemas. Tool arguments are JSON objects. In catalog mode, each lab tool takes a required `profile` in addition to the arguments below. In fixed-image mode, omit `profile`. [Quickstart](quickstart.md) · [MCP tools specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 
+## Operator workspace
+
+With `--workspace`, call `run_playbook` with a playbook `entrypoint` and an
+optional array of native `args`. The tool runs the files in place with the
+operator's configured inventory. `preview: true` selects the check inventory
+and adds `--check --diff`. `include_output: true` returns the last 64 KiB of
+native output. By default, the result contains the exit code, Runner status,
+host recap and up to 256 task outcomes identified by task number and host.
+A run with no host outcomes fails. Informational options such as
+`--list-hosts` and `--syntax-check` return the native exit status. Use
+`describe_module` and `search_modules` to query documentation in this
+environment. The operator workspace accepts all installed Ansible modules.
+
+## Native project in the catalog
+
+Call `prepare_environment` with a profile name or a Python version, Core
+version and collection version mapping. Pass its returned profile to
+`run_project`, with `files`, `entrypoint`, `operation` and an optional native
+argument array. The operation can be `preview`, `apply` or `test`. The latter
+expects a clean repeat after applying on the same disposable target.
+[Project example](quickstart.md#run-a-role-from-an-ansible-project)
+
 ## Discovery and environment
 
 | Tool | Arguments | Result |

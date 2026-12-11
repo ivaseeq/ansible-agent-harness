@@ -100,7 +100,21 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--image", help="Full local sha256 ID of the trusted image")
     source.add_argument("--catalog", help="Path to the operator's trusted environment catalog")
+    source.add_argument(
+        "--workspace", help="Run native Ansible as the current operator in this directory"
+    )
+    parser.add_argument("--inventory", help="Operator inventory for native runs")
+    parser.add_argument(
+        "--check-inventory", help="Optional separately configured inventory for previews"
+    )
     args = parser.parse_args()
+    if args.workspace:
+        from .operator import serve_operator
+
+        serve_operator(args.workspace, args.inventory, args.check_inventory)
+        return
+    if args.inventory or args.check_inventory:
+        parser.error("--inventory and --check-inventory require --workspace")
     if args.catalog:
         from .profiles import run_catalog
 

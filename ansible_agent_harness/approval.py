@@ -94,14 +94,22 @@ class Policy:
     principal: str
     key: str
     ttl: int
+    inventories: dict | None = None
 
     @classmethod
     def load(cls, config_path):
         cfg = strict_json(operator_file(config_path))
         fields = {"state_dir", "target_snapshot", "public_key", "image", "principal", "ttl_seconds"}
-        if not isinstance(cfg, dict) or set(cfg) != fields:
+        if not isinstance(cfg, dict) or set(cfg) not in (fields, fields - {"image"} | {"operator"}):
             raise ApprovalError("Invalid CI configuration schema.")
-        if not isinstance(cfg["image"], str) or not IMAGE.fullmatch(cfg["image"]):
+        inventories = None
+        if "operator" in cfg:
+            from .approved_project import load_runtime
+
+            image, inventories = load_runtime(cfg["operator"])
+        else:
+            image = cfg["image"]
+        if inventories is None and (not isinstance(image, str) or not IMAGE.fullmatch(image)):
             raise ApprovalError("Provide a local sha256 image ID.")
         if (
             not identifier(cfg["principal"])
@@ -143,17 +151,23 @@ class Policy:
             raise ApprovalError("Invalid Ed25519 public key.")
         return cls(
             state,
-            cfg["image"],
+            image,
             targets,
             digest(raw_snapshot),
             cfg["principal"],
             "ssh-ed25519 " + fields[1],
             cfg["ttl_seconds"],
+            inventories,
         )
 
     def binding(self):
         return {
             "environment_id": self.image,
+            **(
+                {"operator_input_sha256": {k: digest(v) for k, v in self.inventories.items()}}
+                if self.inventories is not None
+                else {}
+            ),
             "target_snapshot": self.targets,
             "target_snapshot_sha256": self.targets_sha256,
             "approver": self.principal,
@@ -187,6 +201,24 @@ def trusted_retest(playbook, image):
 
 def stage(policy, playbook_path):
     raw = read_file(playbook_path, MAX_PLAYBOOK_BYTES)
+    if policy.inventories is not None:
+        from .approved_project import read_request, review_targets, run_snapshot
+
+        project, revision = read_request(raw, policy)
+        endpoints = review_targets(policy, project["hosts"])
+        preview = run_snapshot(policy, project, preview=True)
+        if preview["status"] != "passed":
+            raise ApprovalError("Preview failed for the selected project and hosts.")
+        return save_request(
+            policy,
+            raw,
+            {
+                "project": project,
+                "revision": revision,
+                "selected_endpoints": endpoints,
+                "preview": preview,
+            },
+        )
     try:
         playbook = strict_json(raw)
         input_playbook = playbook
@@ -206,16 +238,27 @@ def stage(policy, playbook_path):
         or not REVISION.fullmatch(report["revision"])
     ):
         raise ApprovalError("The trusted retest did not pass in the selected image.")
+
+    return save_request(
+        policy,
+        raw,
+        {
+            "playbook": playbook,
+            "revision": report["revision"],
+            "retest_run_id": report["run_id"],
+        },
+    )
+
+
+def save_request(policy, raw, payload):
     now = int(time.time())
     request_id = str(uuid.uuid4())
     manifest = {
         "protocol": NAMESPACE,
         "request_id": request_id,
         **policy.binding(),
-        "playbook": playbook,
+        **payload,
         "package_sha256": digest(raw),
-        "revision": report["revision"],
-        "retest_run_id": report["run_id"],
         "issued_at": now,
         "expires_at": now + policy.ttl,
     }
@@ -334,12 +377,48 @@ def register(config_path, request_id, playbook_path, statement_path, signature_p
     }
 
 
+def execute_registered(config_path, request_id):
+    from .approved_project import run_snapshot
+
+    policy = Policy.load(config_path)
+    if policy.inventories is None:
+        raise ApprovalError("Execution requires an operator SSH inventory.")
+    with closing(connect(policy)) as db:
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, receipt BLOB)")
+        db.execute("BEGIN IMMEDIATE")
+        row = lookup(db, request_id)
+        manifest = strict_json(row["manifest"])
+        if "project" not in manifest or row["decision"] != canonical(
+            {"decision": "approve", "request": manifest}
+        ):
+            raise ApprovalError("An exact signed project approval is required.")
+        verify(policy, row["decision"], row["signature"])
+        validate_binding(manifest, policy)
+        existing = db.execute("SELECT receipt FROM executions WHERE id=?", (request_id,)).fetchone()
+        if existing is not None:
+            if existing["receipt"] is None:
+                raise ApprovalError(
+                    "Execution claimed. Reconcile target state before authorizing another write."
+                )
+            return {**strict_json(existing["receipt"]), "delivery": "existing"}
+        validate_time(manifest, int(time.time()))
+        db.execute("INSERT INTO executions(id) VALUES (?)", (request_id,))
+        db.commit()
+        # A crash anywhere after this durable claim can never automatically replay a write.
+        report = run_snapshot(policy, manifest["project"], preview=False)
+        receipt = {"request_id": request_id, "revision": manifest["revision"], **report}
+        db.execute("UPDATE executions SET receipt=? WHERE id=?", (canonical(receipt), request_id))
+    return {**receipt, "delivery": "new"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     stage_cmd = commands.add_parser("stage")
     stage_cmd.add_argument("playbook", type=Path)
+    commands.add_parser("execute").add_argument("request_id")
     review_cmd = commands.add_parser("review")
     review_cmd.add_argument("request_id")
     review_cmd.add_argument("decision", choices=("approve", "reject"))
@@ -350,7 +429,9 @@ def main():
     register_cmd.add_argument("signature", type=Path)
     args = parser.parse_args()
     try:
-        if args.action == "register":
+        if args.action == "execute":
+            result = execute_registered(args.config, args.request_id)
+        elif args.action == "register":
             result = register(
                 args.config, args.request_id, args.playbook, args.statement, args.signature
             )
@@ -377,7 +458,7 @@ def main():
         )
         return 1
     sys.stdout.buffer.write(canonical(result))
-    return 0
+    return int(result.get("status") == "failed")
 
 
 if __name__ == "__main__":
