@@ -1,0 +1,141 @@
+name: Promote verified candidate
+run-name: Promote candidate ${{ inputs.candidate_run }} at ${{ inputs.manifest_sha256 }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Successful CI workflow_dispatch run on this exact main revision
+        required: true
+        type: string
+      manifest_sha256:
+        description: SHA-256 of the candidate manifest
+        required: true
+        type: string
+      source_url:
+        description: Recipient-accessible HTTPS URL for the reviewed corresponding source and notices
+        required: true
+        type: string
+      source_sha256:
+        description: SHA-256 of the reviewed source archive
+        required: true
+        type: string
+      signature:
+        description: Base64-encoded owner SSH signature over the release statement
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: release-promotion
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: verify
+        name: Verify origin, tested bytes and signed destinations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.candidate_run }}
+          MANIFEST: ${{ inputs.manifest_sha256 }}
+          SOURCE_URL: ${{ inputs.source_url }}
+          SOURCE_DIGEST: ${{ inputs.source_sha256 }}
+          SIGNATURE: ${{ inputs.signature }}
+          RELEASE_KEY: ${{ vars.RELEASE_OWNER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ && "$MANIFEST" =~ ^[a-f0-9]{64}$ && "$SOURCE_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$SOURCE_URL" =~ ^https://[^[:space:]]+$ && "$RELEASE_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -e --arg sha "$GITHUB_SHA" \
+            '.head_sha==$sha and .head_branch=="main" and .event=="workflow_dispatch" and .path==".github/workflows/ci.yml" and .conclusion=="success"'
+          gh run download "$RUN" -n release-candidate -D candidate
+          echo "$MANIFEST  candidate/manifest.json" | sha256sum -c -
+          version=$(jq -er .version candidate/manifest.json)
+          command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y skopeo; }
+          python3 ci/release_candidate.py candidate "$version" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > recomputed
+          cmp recomputed candidate/manifest.json
+          printf 'candidate=%s\nmanifest=%s\nsource_url=%s\nsource_sha256=%s\n' \
+            "$RUN" "$MANIFEST" "$SOURCE_URL" "$SOURCE_DIGEST" > statement
+          echo "$SIGNATURE" | base64 -d > signature
+          printf 'release-owner %s\n' "$RELEASE_KEY" > allowed_signers
+          ssh-keygen -Y verify -f allowed_signers -I release-owner -n ansible-harness-release-v1 -s signature < statement
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 900 --output source-notices.tar "$SOURCE_URL"
+          echo "$SOURCE_DIGEST  source-notices.tar" | sha256sum -c -
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cat statement candidate/manifest.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Freeze verified assets for publication
+        run: |
+          mkdir -p approved/python
+          mv candidate/*.whl candidate/*.tar.gz approved/python/
+          mv candidate/*.oci.tar candidate/manifest.json statement signature approved/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: approved-${{ github.run_attempt }}
+          path: approved/
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: approved-${{ github.run_attempt }}
+          path: approved
+      - name: Recheck publication inputs
+        env:
+          MANIFEST: ${{ inputs.manifest_sha256 }}
+        run: |
+          cd approved
+          echo "$MANIFEST  manifest.json" | sha256sum -c -
+          mv python/* .
+          jq -r '.files | to_entries[] | "\(.value)  \(.key)"' manifest.json | sha256sum -c -
+          mv ./*.whl ./*.tar.gz python/
+      - name: Publish the approved image manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y skopeo; }
+          echo "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          for profile in current compat; do
+            destination=$(jq -er --arg p "$profile" '.images[$p].destination' approved/manifest.json)
+            digest=$(jq -er --arg p "$profile" '.images[$p].digest' approved/manifest.json)
+            skopeo copy --preserve-digests "oci-archive:approved/$profile.oci.tar" "docker://$destination"
+            [[ $(skopeo inspect --format '{{.Digest}}' "docker://$destination") == "$digest" ]]
+          done
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          packages-dir: approved/python/
+          skip-existing: true
+      - name: Verify PyPI digests and publish the release record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 6 --retry-all-errors --max-time 60 \
+            "https://pypi.org/pypi/ansible-agent-harness/$VERSION/json" > pypi.json
+          jq -e --slurpfile m approved/manifest.json \
+            '(.urls | map({key:.filename,value:.digests.sha256}) | from_entries) == ($m[0].files | with_entries(select(.key|endswith(".oci.tar")|not)))' pypi.json
+          gh release create "v$VERSION" approved/python/* approved/manifest.json approved/statement approved/signature \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file approved/statement
