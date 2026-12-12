@@ -135,6 +135,9 @@ profile before running. Additional modules from installed collections work
 through Ansible's normal plugin loader. Roles and plugins execute as code in
 the disposable controller. Supply projects from sources you trust.
 
+Use the [offline requirements analyzer](requirements-analysis.md) to inspect a
+Galaxy manifest before preparing the catalog environment.
+
 To select by version, call `prepare_environment` with the requested runtime
 and exact collection versions. For example, pass
 `{"python":"3.13.18","ansible_core":"2.20.12","collections":{"ansible.posix":"2.1.0"}}`.

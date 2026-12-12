@@ -1,0 +1,10 @@
+# Synthetic inputs for the offline requirements analyzer.
+roles:
+  - name: example.web
+    src: https://example.invalid/roles/web.git
+    version: stable
+collections:
+  - name: example.config
+    version: "1.2.3"
+  - name: example.monitoring
+    version: ">=2.0.0,<3.0.0"
