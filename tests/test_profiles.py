@@ -224,7 +224,11 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                             (["--syntax-check"], "informational"),
                             (["--list-hosts"], "informational"),
                         ]:
-                            invocation = {**native_args, "operation": "apply", "args": args}
+                            invocation = {
+                                **native_args,
+                                "operation": "apply",
+                                "args": [*native_args["args"], *args],
+                            }
                             result = await client.call_tool("run_project", invocation)
                             self.assertFalse(result.isError, result.structuredContent)
                             self.assertEqual(result.structuredContent["effective_mode"], mode)

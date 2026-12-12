@@ -392,7 +392,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(repeated["effective_mode"], "apply")
             self.assertNotEqual(repeated["run_id"], applied["run_id"])
             counter = {
-                "site.yml": "- hosts: managed\n  gather_facts: false\n  tasks:\n"
+                "site.yml": "- hosts: fleet\n  gather_facts: false\n  tasks:\n"
                 "    - ansible.builtin.shell: printf x >> /managed/trusted-count\n"
             }
             counted = await call(step, {**preview, "files": counter, "hosts": ["one.example.test"]})
