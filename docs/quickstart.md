@@ -56,8 +56,14 @@ Call `run_playbook` with
 `{"entrypoint":"site.yml","args":["--tags","deploy","--limit","web"]}`.
 Native playbooks can use `shell`, `command`, roles, collections and ordinary
 Ansible CLI options. The tool returns Runner's status, exit code and per-host
-recap. For troubleshooting, set `include_output` to true to return the final
-64 KiB of native output. The output can include task arguments and diffs.
+recap. On failure, check `errors` and the task outcomes. For example, a
+`--limit` that selects no hosts can produce `no_host_outcomes`.
+
+For troubleshooting, `include_output: true` returns `output_tail` with up to
+16 KiB combined from non-censored task results (`stdout`, `stderr` and `msg`).
+Check `output_truncated` for discarded text. Runner console logs and diffs
+are excluded even with `--diff`. Treat the returned text as sensitive.
+[Execution reports](api.md#execution-reports)
 
 Set `preview` to true for `--check --diff`. To run previews as a separate SSH
 account on the same nodes, add `--check-inventory /path/to/preview.yml` to the
