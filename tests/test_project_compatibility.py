@@ -1,10 +1,12 @@
 """Exercise project packaging and validation without invoking Ansible."""
 
+import sys
 import sysconfig
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
@@ -118,6 +120,74 @@ class ProjectCompatibilityTest(unittest.TestCase):
                     )
                 run.assert_not_called()
                 self.assertEqual(result, {"status": "invalid", "errors": [{"code": code}]})
+
+
+class CatalogLabContractTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[1]
+        self.profiles = load_catalog(root / "examples/environments.json")
+        files = read_tree(root / "tests/fixtures/builtin-local")
+        self.local_revision = project_revision(files, "site.yml")
+        files["site.yml"] = files["site.yml"].replace("hosts: localhost", "hosts: lab", 1)
+        (play,) = load_playbook(files["site.yml"])
+        self.assertEqual((play["hosts"], play["connection"]), ("lab", "local"))
+        # A worker-local path token only. The fake backend never opens it.
+        self.output = f"/tmp/harness-fixture-{uuid4().hex}"
+        self.request = {
+            "files": files,
+            "entrypoint": "site.yml",
+            "operation": "preview",
+            "args": ["--limit", "lab", "--extra-vars", f"fixture_dir={self.output}"],
+        }
+
+    def preview(self, profile, reported_hosts):
+        def backend(directory, inventory, entrypoint, args, **options):
+            self.assertEqual(read_tree(directory), self.request["files"])
+            self.assertEqual(entrypoint, "site.yml")
+            self.assertEqual(options["requested_operation"], "preview")
+            self.assertEqual(
+                args,
+                [
+                    "--check",
+                    "--diff",
+                    "--limit",
+                    "lab",
+                    "--extra-vars",
+                    f"fixture_dir={self.output}",
+                ],
+            )
+            local = {"ansible_connection": "local", "ansible_python_interpreter": sys.executable}
+            self.assertEqual(inventory, {"all": {"hosts": {"lab": local}}})
+            return {
+                "status": "passed",
+                "effective_mode": "check",
+                "hosts": {host: {"failures": 0, "dark": 0} for host in reported_hosts},
+            }
+
+        with patch("ansible_agent_harness.project.run_native", side_effect=backend) as run:
+            result = run_project(self.request, lambda: self.profiles[profile], lambda: False)
+        run.assert_called_once()
+        self.assertFalse(run.call_args.args[0].exists())
+        return result
+
+    def test_exact_lab_preview(self):
+        revision = project_revision(self.request["files"], "site.yml")
+        self.assertNotEqual(revision, self.local_revision)
+        for profile in ("compat", "current"):
+            with self.subTest(profile=profile):
+                result = self.preview(profile, ["lab"])
+                self.assertEqual(result["status"], "passed")
+                self.assertEqual(result["revision"], revision)
+                self.assertEqual(result["effective_mode"], "check")
+                self.assertEqual([p["phase"] for p in result["phases"]], ["check"])
+
+    def test_preview_rejects_unexpected_host_outcomes(self):
+        for hosts in ([], ["localhost"], ["lab", "other"]):
+            with self.subTest(hosts=hosts):
+                result = self.preview("current", hosts)
+                self.assertEqual(result["status"], "failed")
+                (phase,) = result["phases"]
+                self.assertEqual(phase["errors"], [{"code": "unexpected_host_outcomes"}])
 
 
 class BuiltinLocalTest(unittest.IsolatedAsyncioTestCase):
