@@ -3,9 +3,51 @@
 import argparse
 import hashlib
 import json
+import posixpath
 import re
+import stat
 import subprocess
+import tarfile
+import zipfile
+from email.parser import BytesHeaderParser
 from pathlib import Path
+
+MAX_METADATA = 1024 * 1024
+
+
+def check_version(stream, size, version):
+    if not 0 < size <= MAX_METADATA:
+        raise ValueError("Invalid release metadata size")
+    data = stream.read(MAX_METADATA + 1)
+    headers = BytesHeaderParser().parsebytes(data)
+    if len(data) != size or headers.defects or headers.get_all("Version") != [version]:
+        raise ValueError("Expected exactly one Version matching the release manifest")
+
+
+def check_distributions(wheel, source, version):
+    root = f"ansible_agent_harness-{version}"
+    with zipfile.ZipFile(wheel) as archive:
+        entries = [i for i in archive.infolist() if i.filename.endswith(".dist-info/METADATA")]
+        if len(entries) != 1 or entries[0].filename != f"{root}.dist-info/METADATA":
+            raise ValueError("Expected one canonical wheel METADATA")
+        if stat.S_IFMT(entries[0].external_attr >> 16) not in (0, stat.S_IFREG):
+            raise ValueError("Expected regular wheel METADATA")
+        with archive.open(entries[0]) as stream:
+            check_version(stream, entries[0].file_size, version)
+
+    # Setuptools also writes a nested .egg-info/PKG-INFO. Only the root is authoritative.
+    with tarfile.open(source, "r|gz") as archive:
+        found = False
+        for member in archive:
+            if not re.fullmatch(r"[^/]+/PKG-INFO", posixpath.normpath(member.name)):
+                continue
+            if found or member.name != f"{root}/PKG-INFO" or not member.isfile():
+                raise ValueError("Expected one regular sdist PKG-INFO")
+            with archive.extractfile(member) as stream:
+                check_version(stream, member.size, version)
+            found = True
+        if not found:
+            raise ValueError("Missing sdist PKG-INFO")
 
 
 def file_digest(path):
@@ -46,6 +88,7 @@ def manifest(directory, version, commit, repo):
         if (directory / name).is_symlink() or not (directory / name).is_file():
             raise ValueError("Candidate artifact must be a regular file")
         result["files"][name] = file_digest(directory / name)
+    check_distributions(directory / wheel, directory / source, version)
     for profile in ("current", "compat"):
         archive = "oci-archive:" + str(directory / f"{profile}.oci.tar")
         raw = subprocess.check_output(["skopeo", "inspect", "--raw", archive])
