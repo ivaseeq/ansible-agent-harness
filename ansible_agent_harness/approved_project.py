@@ -17,6 +17,10 @@ from .operator import COUNTERS, run_native
 from .project import project_revision
 
 
+class SSHLoginError(ApprovalError):
+    pass
+
+
 def literal_ssh_login(user):
     return (
         isinstance(user, str)
@@ -135,10 +139,10 @@ def review_targets(policy, names):
                 "port": entry.get("ansible_port", 22),
             }
             account = entry.get("ansible_user")
+            if not literal_ssh_login(account) or "ansible_ssh_user" in entry:
+                raise SSHLoginError("Provide a literal ansible_user for each SSH host.")
             if (
                 not isinstance(endpoint["address"], str)
-                or not literal_ssh_login(account)
-                or "ansible_ssh_user" in entry
                 or type(endpoint["port"]) is not int
                 or not 1 <= endpoint["port"] <= 65535
             ):
@@ -147,11 +151,10 @@ def review_targets(policy, names):
                 )
             if field == "inventory":
                 result[name] = {**endpoint, "apply_user": account}
-            elif (
-                any(result[name][k] != v for k, v in endpoint.items())
-                or result[name]["apply_user"] == account
-            ):
+            elif any(result[name][k] != v for k, v in endpoint.items()):
                 raise ApprovalError("Preview the same endpoint through a separate account.")
+            elif result[name]["apply_user"] == account:
+                raise SSHLoginError("Use separate SSH accounts for preview and apply.")
             else:
                 result[name]["preview_user"] = account
     return result
@@ -240,7 +243,7 @@ def run_snapshot(
 
     report = asyncio.run(collect())
     if report.get("invalid_ssh_login"):
-        raise ApprovalError("OpenSSH could not preserve a literal SSH login.")
+        raise SSHLoginError("OpenSSH could not preserve a literal SSH login.")
     raw = report["hosts"]
     if not isinstance(raw, dict) or set(raw) - permitted:
         raise ApprovalError("Unexpected SSH host in the worker recap.")

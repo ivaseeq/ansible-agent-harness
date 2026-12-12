@@ -43,6 +43,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         known = self.root / "known"
         hosts = {}
         self.containers = {}
+        worker_dns = (
+            self._testMethodName != "test_native_ssh_preview_apply_partial_cancel_and_retry"
+        )
         for name in ("one.example.test", "two"):
             path = self.root / name
             path.mkdir()
@@ -75,7 +78,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             with known.open("a") as stream:
                 stream.write(f"{name} {(path / 'host.pub').read_text()}")
             hosts[name] = {
-                **({"ansible_host": addr} if name == "two" else {}),
+                **({"ansible_host": addr} if name == "two" or not worker_dns else {}),
                 "ansible_python_interpreter": "auto_silent"
                 if fixture == "minimal-python"
                 else "/usr/local/bin/python",
@@ -351,7 +354,10 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(apply_login=login):
                     bad = {**config, "apply": {**config["apply"], "user": login}}
                     targetfile.write_text(json.dumps({"fleet": bad}))
-                    await call(step, preview, success=False)
+                    rejected = await call(step, preview, success=False)
+                    self.assertEqual(
+                        rejected["errors"][0]["code"], "invalid_inventory_request_or_configuration"
+                    )
             targetfile.write_text(json.dumps(targets))
             await call(step, {**preview, "hosts": ["other"]}, success=False)
             staged = await call(step, preview)
@@ -543,15 +549,13 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         targets.write_text(
             json.dumps({"managed": {"approval_config": str(cfg)}, "trusted": trusted})
         )
-        catalog = self.root / "managed-catalog.json"
-        profile = json.loads((ROOT / "examples/environments.json").read_bytes())["current"]
-        profile.pop("context")
-        profile.pop("target")
-        if image := os.environ.get("HARNESS_TEST_SSH_IMAGE"):
-            profile["image"] = image
+        if catalog_path := os.environ.get("HARNESS_TEST_SSH_CATALOG"):
+            catalog = Path(catalog_path)
         else:
+            catalog = self.root / "managed-catalog.json"
+            profile = json.loads((ROOT / "examples/environments.json").read_bytes())["current"]
             profile.update(context=str(ROOT), target="current-ssh")
-        catalog.write_text(json.dumps({"selected": profile}))
+            catalog.write_text(json.dumps({"selected": profile}))
         params = StdioServerParameters(
             command=self.params.command,
             args=["--catalog", str(catalog), "--targets", str(targets)],

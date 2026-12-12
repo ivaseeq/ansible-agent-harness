@@ -23,7 +23,13 @@ from .approval import (
     ssh_host_alias,
     strict_json,
 )
-from .approved_project import host_variables, read_identity, review_targets, run_snapshot
+from .approved_project import (
+    SSHLoginError,
+    host_variables,
+    read_identity,
+    review_targets,
+    run_snapshot,
+)
 from .client import docker_command
 from .playbook import MAX_PLAYBOOK_BYTES
 from .project import PROPERTIES, project_args, project_revision, requirements_match
@@ -369,6 +375,8 @@ class InventoryRuns:
         async def invoke():
             try:
                 result = await asyncio.to_thread(self.dispatch, name, arguments, prepared.copy())
+            except SSHLoginError:
+                return error("invalid_inventory_request_or_configuration")
             except ApprovalError as exc:
                 return error(str(exc))
             except subprocess.SubprocessError:
