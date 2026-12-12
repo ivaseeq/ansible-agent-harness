@@ -1,7 +1,11 @@
 # Ansible Agent Harness
 
-Run Ansible playbooks over MCP with the same inventory, SSH identity and
-permissions you use at the command line. Start the stdio launcher with
+Harness is a thin MCP layer over native Ansible. Agents use the tool
+descriptions and schemas to make calls and the official Ansible documentation
+to write playbooks. Harness works within the operator's configured inventory,
+SSH identities and permissions. [Ansible playbook guide](https://docs.ansible.com/projects/ansible/latest/playbook_guide/index.html)
+
+Start the stdio launcher with
 `--workspace /path/to/project --inventory /path/to/inventory`. The
 `run_playbook` tool executes the project's entrypoint through native Ansible
 Runner and accepts ordinary CLI arguments, roles, handlers and collections.
