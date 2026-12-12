@@ -12,8 +12,9 @@ Runner and accepts ordinary CLI arguments, roles, handlers and collections.
 
 For an isolated test, launch with `--catalog examples/environments.json`.
 The catalog prepares the requested Python, Ansible Core and collection
-versions, then runs the project in a disposable container. The fixed-image
-launcher also supports the original typed file-task tools.
+versions. Use `run_project` to run an ordinary playbook in a disposable
+container. Catalog and fixed-image modes both expose the
+[restricted lab tools](docs/api.md#playbook-input).
 
 ## Run the selected environment on your inventory
 
@@ -36,10 +37,12 @@ Both profiles include `ansible.builtin`. Use a fixed local image ID or let the a
 
 ## Typical session
 
+This restricted-lab example uses `ansible.builtin.copy`.
+
 1. In catalog mode, call `list_environments` and `prepare_environment`, then use the selected profile on subsequent calls. `environment_info` gives the versions and collections actually installed.
-2. Use `search_modules` to find a module and `describe_module` to read its installed documentation. `describe_copy` also gives the restrictions enforced by this lab.
+2. Use `search_modules` to find a module and `describe_module` to read its installed documentation. `describe_copy` gives the lab's specific constraints for `copy`.
 3. Pass the contents of [the example playbook](examples/copy.yml) to `validate_playbook`. A successful result includes a SHA-256 revision.
-4. Use `preview_playbook` for standard Ansible `--check --diff` and an independent check that the target stayed empty. File content in the diff is opt-in. Check mode predicts changes for supporting modules on the current target state. [Ansible check and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
+4. Use `preview_playbook` for standard Ansible `--check --diff` and an independent check that the target directory is empty after the run. File content in the diff is opt-in. [Ansible check and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
 5. Use `apply_playbook` for one write on a fresh disposable target with verification of exact bytes and mode. Use `test_playbook` when you also need an idempotency test with preview, apply, and repeat on the same target.
 
 [MCP inputs, results, and errors](docs/api.md)
