@@ -41,17 +41,27 @@ managed_progress = {}
 tools = {
     "environment_info": "Show installed Python, Ansible Core, Runner and collection versions.",
     "describe_copy": "Show installed ansible.builtin.copy arguments and the lab restrictions.",
-    "describe_module": "Read installed Ansible module documentation by fully qualified name.",
+    "describe_module": (
+        "Read installed module documentation by fully qualified name. "
+        "executable_in_lab indicates whether the module is listed for restricted lab playbooks."
+    ),
     "search_modules": "Search installed Ansible modules by name or short description.",
-    "validate_playbook": "Validate literal file tasks and return their SHA-256 revision.",
-    "preview_playbook": "Run Ansible --check --diff on a clean target. include_diff can reveal file contents.",
-    "apply_playbook": "Apply once on a clean local target and verify its state.",
-    "test_playbook": "Test idempotency with preview, apply and repeat on the same disposable target.",
+    "validate_playbook": "Validate a restricted lab playbook and return its SHA-256 revision.",
+    "preview_playbook": (
+        "Preview a restricted lab playbook with --check --diff. include_diff can reveal file contents."
+    ),
+    "apply_playbook": "Apply a restricted lab playbook once on a clean target and verify its state.",
+    "test_playbook": (
+        "Check, apply and repeat a restricted lab playbook on one disposable target."
+    ),
 }
 
 
 PROJECT_TOOL = "run_project"
-PROJECT_DESCRIPTION = "Execute an Ansible project in a fresh network-isolated worker."
+PROJECT_DESCRIPTION = (
+    "Run ordinary Ansible playbooks, including ansible.builtin.lineinfile, "
+    "in a fresh network-isolated local worker. Use hosts: lab."
+)
 
 
 def project_tool():
@@ -82,7 +92,11 @@ async def list_tools():
             else {
                 "playbook": {
                     "oneOf": [{"type": "string"}, {"type": "array", "minItems": 1, "maxItems": 1}],
-                    "description": "Ansible YAML or its JSON representation, with one play for lab and copy tasks.",
+                    "description": (
+                        "Ansible YAML or JSON with one play. Set hosts: lab and gather_facts: false. "
+                        "Accepts ansible.builtin.copy, ansible.builtin.command, ansible.builtin.file "
+                        "and ansible.builtin.stat with restricted arguments."
+                    ),
                 }
             }
         )

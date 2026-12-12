@@ -220,7 +220,10 @@ def serve_catalog(profiles, targets=None, *, history=None):
     worker = asyncio.Lock()
     profile_field = {"type": "string"}
     catalog_tools = {
-        "list_environments": "List the versions offered by the operator's catalog.",
+        "list_environments": (
+            "Return profiles with profile names and versions. "
+            "Each prepared flag indicates readiness in this session."
+        ),
         "prepare_environment": "Build a profile and verify the installed versions.",
     }
 
@@ -255,6 +258,8 @@ def serve_catalog(profiles, targets=None, *, history=None):
             ),
         ]
         for tool in [*await lab_tools(), project_tool()]:
+            if tool.name == "describe_module":
+                tool.description += " In catalog mode, use run_project for ordinary playbooks."
             tool.inputSchema["properties"]["profile"] = profile_field
             tool.inputSchema["required"].append("profile")
             tool.outputSchema = {

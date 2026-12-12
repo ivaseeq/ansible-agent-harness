@@ -14,12 +14,20 @@ OPERATIONS = {"preview": ("check",), "apply": ("apply",), "test": ("check", "app
 PROPERTIES = {
     "files": {
         "type": "object",
+        "description": "Map project-relative file paths to their UTF-8 text contents.",
         "minProperties": 1,
         "maxProperties": 256,
         "additionalProperties": {"type": "string"},
     },
-    "entrypoint": {"type": "string"},
-    "operation": {"enum": list(OPERATIONS)},
+    "entrypoint": {"type": "string", "description": "Playbook path in files."},
+    "operation": {
+        "enum": list(OPERATIONS),
+        "description": (
+            "preview runs check mode with diff. apply runs once. "
+            "test runs check, apply and repeat on the same temporary target. "
+            "The repeat apply must report changed=0."
+        ),
+    },
     "args": {"type": "array", "items": {"type": "string"}, "maxItems": 256},
 }
 
