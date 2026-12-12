@@ -364,6 +364,14 @@ class HistoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(row["report"]["tasks"][0]["changed"])
         self.assertEqual(counter.read_bytes(), b"x")
 
+    def test_idle_history_read_does_not_take_execution_lease(self):
+        from unittest.mock import patch
+
+        with patch.object(
+            self.history, "lease", side_effect=AssertionError("History reader took the lease")
+        ):
+            self.assertEqual(self.history.query("list_runs", {})["runs"], [])
+
     async def test_c08_replay_restores_interrupted_history_from_signed_receipt(self):
         run_id = uuid4().hex
 

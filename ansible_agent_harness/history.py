@@ -112,6 +112,13 @@ class RunHistory:
         )
 
     def recover(self):
+        # Normal history reads must not contend with execution admission.
+        with self.db() as db:
+            pending = db.execute(
+                "SELECT 1 FROM runs WHERE state IN ('queued','running','cancel_requested') LIMIT 1"
+            ).fetchone()
+        if pending is None:
+            return
         lease = self.lease()
         if lease is not None:
             with lease, self.db() as db:
