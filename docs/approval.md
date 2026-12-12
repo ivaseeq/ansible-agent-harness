@@ -89,6 +89,12 @@ and write identities and pin its host key under its inventory alias in
 `known_hosts`. The network must give the worker SSH connectivity to those
 endpoints. The operator controls access to the network and the managed files.
 
+Use each host's inventory name in the target snapshot and known-hosts file.
+This includes fully qualified names such as `web01.example.org`. Provide the
+literal login in `ansible_user`. The worker checks both accounts with its own
+OpenSSH before preview so the signed statement can show the exact account
+names. [SSH inventory and login handling](catalog-inventory.md)
+
 The supervisor starts a fresh nonroot container with a read-only root and
 sends the project, selected inventory entries and the selected phase's keys
 over stdin. The worker stores them in temporary memory-backed storage. The

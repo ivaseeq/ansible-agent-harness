@@ -85,6 +85,13 @@ def identifier(value):
     return isinstance(value, str) and IDENTIFIER.fullmatch(value) is not None
 
 
+def ssh_host_alias(value):
+    # Used literally in Ansible host patterns and OpenSSH HostKeyAlias.
+    return (
+        isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", value) is not None
+    )
+
+
 @dataclass(frozen=True)
 class Policy:
     state: Path
@@ -157,7 +164,7 @@ class Policy:
         if (
             not isinstance(hosts, list)
             or not hosts
-            or not all(identifier(h) for h in hosts)
+            or not all((ssh_host_alias if inventories else identifier)(h) for h in hosts)
             or len(set(hosts)) != len(hosts)
         ):
             raise ApprovalError("Provide a nonempty list of unique target IDs.")
