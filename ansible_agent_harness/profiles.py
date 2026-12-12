@@ -13,8 +13,10 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from .client import docker_command, docker_local, session
+from .client import LAB_OPERATIONS, call_disposable, docker_command, docker_local, session
 from .fingerprint import source_fingerprint, verify_source
+from .history import TOOLS as HISTORY_TOOLS
+from .history import RunHistory, history_tools, tool_result
 from .server import (
     HARNESS_VERSION,
     PROJECT_TOOL,
@@ -211,7 +213,7 @@ def with_openssh(image):
         return build_image(root, "transport")
 
 
-def serve_catalog(profiles, targets=None):
+def serve_catalog(profiles, targets=None, *, history=None):
     server = Server("ansible-agent-harness-catalog", version=HARNESS_VERSION)
     prepared = {}
     builds = {}
@@ -269,6 +271,8 @@ def serve_catalog(profiles, targets=None):
             definitions.append(tool)
         if targets:
             definitions.extend(targets.tools())
+        if history:
+            definitions.extend(history_tools())
         return definitions
 
     async def prepare(profile, base, additions, request):
@@ -345,8 +349,29 @@ def serve_catalog(profiles, targets=None):
 
     @server.call_tool(validate_input=False)
     async def call_tool(name, arguments):
+        if history and name in HISTORY_TOOLS:
+            return tool_result(await asyncio.to_thread(history.query, name, arguments))
         if targets and name in targets.names:
-            return await targets.call(name, arguments, prepared)
+            if name == "list_inventory_targets":
+                return tool_result(
+                    await asyncio.to_thread(targets.execute, name, arguments, prepared.copy())
+                )
+            if history is None:
+                raise RuntimeError("Inventory execution requires local run history.")
+            return tool_result(
+                await history.run(
+                    "preview" if name == "preview_inventory_project" else "apply",
+                    lambda run_id, cancel, progress: targets.execute(
+                        name,
+                        arguments,
+                        prepared.copy(),
+                        run_id,
+                        cancel,
+                        progress,
+                        history.signed_preview,
+                    ),
+                )
+            )
         if name == "list_environments":
             if arguments:
                 return error("invalid_tool_arguments")
@@ -385,16 +410,32 @@ def serve_catalog(profiles, targets=None):
             return error("environment_not_prepared")
         if worker.locked():
             return error("lab_busy")
+
+        async def call_worker():
+            async with session(
+                prepared[profile]["environment_id"],
+                project_worker=name == PROJECT_TOOL,
+                errlog=subprocess.DEVNULL,
+            ) as client:
+                return await client.call_tool(
+                    name, {k: v for k, v in arguments.items() if k != "profile"}
+                )
+
+        operation = arguments.get("operation") if name == PROJECT_TOOL else LAB_OPERATIONS.get(name)
+        if history and operation in ("preview", "apply", "test"):
+            return tool_result(
+                await call_disposable(
+                    history,
+                    operation,
+                    prepared[profile]["environment_id"],
+                    name,
+                    {k: v for k, v in arguments.items() if k != "profile"},
+                    project_worker=name == PROJECT_TOOL,
+                )
+            )
         try:
             async with worker:
-                async with session(
-                    prepared[profile]["environment_id"],
-                    project_worker=name == PROJECT_TOOL,
-                    errlog=subprocess.DEVNULL,
-                ) as client:
-                    return await client.call_tool(
-                        name, {k: v for k, v in arguments.items() if k != "profile"}
-                    )
+                return await call_worker()
         except Exception:
             return error("environment_unavailable")
 
@@ -403,7 +444,8 @@ def serve_catalog(profiles, targets=None):
         worker_tools.keys()
         | catalog_tools.keys()
         | {PROJECT_TOOL}
-        | (targets.names if targets else set()),
+        | (targets.names if targets else set())
+        | (HISTORY_TOOLS.keys() if history else set()),
     )
 
     async def run():
@@ -413,6 +455,7 @@ def serve_catalog(profiles, targets=None):
     return run()
 
 
-def run_catalog(filename, targets=None):
+def run_catalog(filename, targets=None, *, history_path=None):
     protect_stdio_logs()
-    asyncio.run(serve_catalog(load_catalog(filename), targets))
+    history = RunHistory(f"catalog:{Path(filename).resolve()}", history_path)
+    asyncio.run(serve_catalog(load_catalog(filename), targets, history=history))

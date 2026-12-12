@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- Report the requested operation and effective Ansible mode across playbook execution paths.
+- Return bounded diagnostic outcomes by host and task. Keep opt-in output and diffs out of run history.
+- Save execution state in SQLite, expose history and cancellation over MCP, and recover signed SSH receipts after launcher restart.
+
 ## 0.1.4
 
 - Pass operator SSH logins through the selected OpenSSH client and support FQDNs as inventory host names in trusted and signed runs.

@@ -88,7 +88,7 @@ def requirements_match(source, installed):
     return True
 
 
-def run_project(arguments, environment, cancelled):
+def run_project(arguments, environment, cancelled, *, progress=None):
     try:
         if set(arguments) - set(PROPERTIES):
             raise ValueError
@@ -122,17 +122,42 @@ def run_project(arguments, environment, cancelled):
             }
         }
         for phase in phases:
+
+            def observe(update):
+                states = [*report["phases"], {**update, "phase": phase}]
+                progress(
+                    {
+                        **report,
+                        "status": "running",
+                        "phases": states,
+                        **operation_fields(
+                            arguments["operation"], [p["effective_mode"] for p in states]
+                        ),
+                    }
+                )
+
             options = ["--check", "--diff", *args] if phase == "check" else args
             result = run_native(
-                project, inventory, entrypoint, options, cancel=cancelled,
-                requested_operation=arguments["operation"], timeout=45,
+                project,
+                inventory,
+                entrypoint,
+                options,
+                cancel=cancelled,
+                requested_operation=arguments["operation"],
+                timeout=45,
+                progress=observe if progress else None,
             )
-            counts = {k: v for k, v in result["hosts"].get("lab", {}).items()
-                      if k in ("ok", "changed", "failures", "dark", "skipped")}
+            counts = {
+                k: v
+                for k, v in result["hosts"].get("lab", {}).items()
+                if k in ("ok", "changed", "failures", "dark", "skipped")
+            }
             if result["status"] == "passed" and result["effective_mode"] != "informational":
                 if set(result["hosts"]) != {"lab"} or counts["failures"] or counts["dark"]:
                     result.update(status="failed", errors=[{"code": "unexpected_host_outcomes"}])
-                elif phase == "repeat" and result["effective_mode"] == "apply" and counts["changed"]:
+                elif (
+                    phase == "repeat" and result["effective_mode"] == "apply" and counts["changed"]
+                ):
                     result.update(status="failed", errors=[{"code": "not_idempotent"}])
             report["phases"].append({**result, "phase": phase, "counts": counts})
             if result["status"] != "passed":

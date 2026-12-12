@@ -29,12 +29,15 @@ def effective_mode(entrypoint, args, inventory):
     parser.add_argument("-h", "--help", "--version", dest="harness_info", action="store_true")
     parser.error = lambda _: parser.exit(2)
     try:
-        options = parser.parse_args([*args, *(["-i", "inventory"] if inventory else []), entrypoint])
+        options = parser.parse_args(
+            [*args, *(["-i", "inventory"] if inventory else []), entrypoint]
+        )
     except (SystemExit, ValueError):
         return "unknown"
-    if any(getattr(options, key, False) for key in (
-        "harness_info", "syntax", "listhosts", "listtasks", "listtags"
-    )):
+    if any(
+        getattr(options, key, False)
+        for key in ("harness_info", "syntax", "listhosts", "listtasks", "listtags")
+    ):
         return "informational"
     return "check" if options.check else "apply"
 
@@ -125,7 +128,9 @@ class Outcomes:
                 if isinstance(value := result.get(key), str) and value:
                     encoded = value[-OUTPUT_LIMIT:].encode("utf-8", errors="replace")
                     combined = self.output_tail + b"\n" + encoded if self.output_tail else encoded
-                    self.output_truncated |= len(value) > OUTPUT_LIMIT or len(combined) > OUTPUT_LIMIT
+                    self.output_truncated |= (
+                        len(value) > OUTPUT_LIMIT or len(combined) > OUTPUT_LIMIT
+                    )
                     self.output_tail = combined[-OUTPUT_LIMIT:]
 
     def report(self, status, rc=None):
@@ -143,9 +148,7 @@ class Outcomes:
         elif status != "running":
             status = "failed"
             errors.append({"code": "runner_failed"})
-        if self.mode in {"apply", "check"} and not hosts and (
-            self.no_hosts or status == "passed"
-        ):
+        if self.mode in {"apply", "check"} and not hosts and (self.no_hosts or status == "passed"):
             status = "failed"
             errors = [{"code": "no_host_outcomes"}]
         if status == "passed" and rc != 0:
@@ -154,10 +157,10 @@ class Outcomes:
         report = {
             "status": status,
             "rc": rc,
-            "hosts": hosts,
+            "hosts": {name: dict(counts) for name, counts in hosts.items()},
             "hosts_truncated": self.hosts_truncated,
             "hosts_complete": self.has_recap and not self.hosts_truncated,
-            "tasks": self.tasks,
+            "tasks": list(self.tasks),
             "tasks_truncated": self.tasks_truncated,
         }
         if errors:
@@ -166,8 +169,16 @@ class Outcomes:
 
 
 def run_native(
-    directory, inventory, entrypoint, args, *, cancel, requested_operation="apply",
-    include_output=False, timeout=None, progress=None
+    directory,
+    inventory,
+    entrypoint,
+    args,
+    *,
+    cancel,
+    requested_operation="apply",
+    include_output=False,
+    timeout=None,
+    progress=None,
 ):
     if (
         not isinstance(entrypoint, str)

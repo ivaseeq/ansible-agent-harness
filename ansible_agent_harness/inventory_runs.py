@@ -1,6 +1,5 @@
 """Run a prepared catalog image against a named operator inventory."""
 
-import asyncio
 import json
 import re
 import subprocess
@@ -31,6 +30,7 @@ from .approved_project import (
     run_snapshot,
 )
 from .client import docker_command
+from .history import failure
 from .playbook import MAX_PLAYBOOK_BYTES
 from .project import PROPERTIES, project_args, project_revision, requirements_match
 
@@ -183,7 +183,6 @@ class InventoryRuns:
         self.path = Path(path).resolve(strict=True)
         self.root = Path(root).resolve(strict=True) if root else None
         self.runs = {}
-        self.active = None
 
     def targets(self):
         targets = strict_json(operator_file(self.path))
@@ -247,7 +246,17 @@ class InventoryRuns:
             return policy, path
         return trusted_runtime(config, image), None
 
-    def dispatch(self, name, arguments, prepared):
+    def dispatch(
+        self,
+        name,
+        arguments,
+        prepared,
+        *,
+        run_id=None,
+        cancel=lambda: False,
+        progress=None,
+        signed_preview=None,
+    ):
         if name == "list_inventory_targets":
             if arguments:
                 raise ValueError
@@ -259,14 +268,50 @@ class InventoryRuns:
                 ],
             }
         if name == "apply_inventory_project":
-            if set(arguments) != {"execution_id"} or arguments["execution_id"] not in self.runs:
+            execution_id = arguments.get("execution_id")
+            if set(arguments) != {"execution_id"} or not isinstance(execution_id, str):
                 raise ApprovalError("unknown_execution")
-            run = self.runs[arguments["execution_id"]]
+            run = self.runs.get(execution_id)
+            if run is None:
+                saved = signed_preview(execution_id) if signed_preview else None
+                if saved is None:
+                    raise ApprovalError("unknown_execution")
+                _, path = self.runtime(saved["target"], saved["environment_id"])
+                if path is None:
+                    raise ApprovalError("inventory_or_policy_changed")
+                receipt = {
+                    k: saved[k]
+                    for k in (
+                        "environment_id",
+                        "python",
+                        "ansible_core",
+                        "ansible_runner",
+                        "collections",
+                        "target",
+                        "group",
+                        "revision",
+                        "execution_id",
+                        "requires_approval",
+                        "expires_at",
+                    )
+                }
+                return {
+                    **receipt,
+                    **execute_registered(
+                        path,
+                        saved["request_id"],
+                        run_id=run_id,
+                        cancel=cancel,
+                        progress=progress,
+                    ),
+                }
             runtime, path = self.runtime(run["target"], run["environment"]["environment_id"])
             if path != run["approval_path"] or self.binding(runtime) != run["binding"]:
                 raise ApprovalError("inventory_or_policy_changed")
             if path:
-                report = execute_registered(path, run["request_id"])
+                report = execute_registered(
+                    path, run["request_id"], run_id=run_id, cancel=cancel, progress=progress
+                )
             else:
                 report = run_snapshot(
                     runtime,
@@ -274,6 +319,8 @@ class InventoryRuns:
                     preview=False,
                     native_limit=True,
                     execution_hosts=run["execution_hosts"],
+                    cancel=cancel,
+                    progress=progress,
                 )
             return {**run["receipt"], **report}
         if set(arguments) - {"target", "entrypoint", "files", "args", "hosts", "environment_id"}:
@@ -317,13 +364,21 @@ class InventoryRuns:
             "hosts": hosts,
             "args": project_args(arguments.get("args", [])),
         }
-        preview = run_snapshot(runtime, project, preview=True, native_limit=True, require_all=False)
+        preview = run_snapshot(
+            runtime,
+            project,
+            preview=True,
+            native_limit=True,
+            require_all=False,
+            cancel=cancel,
+            progress=progress,
+        )
         environment = {
             k: env[k]
             for k in ("environment_id", "python", "ansible_core", "ansible_runner", "collections")
         }
         receipt = {**environment, "target": target, "group": group, "revision": revision}
-        if preview["status"] != "passed":
+        if preview["status"] != "passed" or preview["effective_mode"] == "informational":
             return {**receipt, **preview}
         # A native --limit can narrow the group. Only those hosts receive keys on apply.
         execution_hosts = sorted(preview["hosts"])
@@ -365,32 +420,34 @@ class InventoryRuns:
             return runtime.binding()
         return {k: digest(v) for k, v in runtime.inventories.items()}
 
-    async def call(self, name, arguments, prepared):
-        from .profiles import error
-
-        if self.active and not self.active.done():
-            return error("runner_busy")
-
-        # Hold ownership until the worker actually exits, including client-side cancellation.
-        async def invoke():
-            try:
-                result = await asyncio.to_thread(self.dispatch, name, arguments, prepared.copy())
-            except SSHLoginError:
-                return error("invalid_inventory_request_or_configuration")
-            except ApprovalError as exc:
-                return error(str(exc))
-            except subprocess.SubprocessError:
-                return error("environment_or_inventory_unavailable")
-            except (KeyError, TypeError, ValueError, OSError, RuntimeError):
-                return error("invalid_inventory_request_or_configuration")
-            return types.CallToolResult(
-                isError=result["status"] not in ("ok", "passed"),
-                structuredContent=result,
-                content=[types.TextContent(type="text", text=json.dumps(result))],
+    def execute(
+        self,
+        name,
+        arguments,
+        prepared,
+        run_id=None,
+        cancel=lambda: False,
+        progress=None,
+        signed_preview=None,
+    ):
+        try:
+            return self.dispatch(
+                name,
+                arguments,
+                prepared,
+                run_id=run_id,
+                cancel=cancel,
+                progress=progress,
+                signed_preview=signed_preview,
             )
-
-        self.active = asyncio.create_task(invoke())
-        return await asyncio.shield(self.active)
+        except SSHLoginError:
+            return failure("invalid_inventory_request_or_configuration")
+        except ApprovalError as exc:
+            return failure(str(exc))
+        except subprocess.SubprocessError:
+            return failure("environment_or_inventory_unavailable")
+        except (KeyError, TypeError, ValueError, OSError, RuntimeError):
+            return failure("invalid_inventory_request_or_configuration")
 
 
 if __name__ == "__main__":

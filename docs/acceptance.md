@@ -2,6 +2,41 @@
 
 This matrix maps spec scenarios to automated tests. The lab records document the test runs already completed. [Requirements](spec-agent-ansible-runs.md) · [Lab records](experiments.md)
 
+## 0.2 run acceptance
+
+Use the installed-wheel checks in the CI guide to verify these scenarios on
+the candidate revision. Workspace and SSH tests use synthetic inputs and
+disposable targets. [CI-equivalent checks](ci.md)
+
+| ID | Observable result | Automated check |
+|---|---|---|
+| M01 | Preview reports `check` and leaves the target empty. | [Installed local MCP](../tests/test_execution.py) · [SSH preview](../tests/test_operator.py) |
+| M02 | Apply reports `apply` and writes the expected bytes. | [Installed local MCP](../tests/test_execution.py) · [Signed and trusted SSH](../tests/test_operator.py) |
+| M03 | Apply with `--check` reports `check` without writing. | [Installed local MCP](../tests/test_execution.py) · [Catalog](../tests/test_profiles.py) · [Signed SSH](../tests/test_operator.py) |
+| M04 | Apply with `-C` has the same mode and filesystem outcome. | [Installed local MCP](../tests/test_execution.py) · [Catalog](../tests/test_profiles.py) |
+| M05 | A repeat with zero changes still reports `apply`. | [Installed local MCP](../tests/test_execution.py) · [Trusted SSH](../tests/test_operator.py) · [Project phases](../tests/test_profiles.py) |
+| M06 | Syntax check and host listing report `informational`. | [Installed local MCP](../tests/test_execution.py) · [Catalog](../tests/test_profiles.py) |
+| M07 | An explicit task-level override can write during a check-mode invocation. | [Local bytes and reported outcome](../tests/test_execution.py) |
+| M08 | An empty host selection reports `no_host_outcomes`. | [Installed local MCP](../tests/test_execution.py) · [Catalog](../tests/test_profiles.py) |
+| D01 | Successful censored task output remains absent. | [Installed local MCP](../tests/test_execution.py) |
+| D02 | A censored failure reports its category and host without its contents. | [Installed local MCP](../tests/test_execution.py) |
+| D03 | Default reports and history omit synthetic stdout and stderr. | [Installed local MCP](../tests/test_execution.py) |
+| D04 | Default reports and history omit synthetic diff content. | [Installed local MCP](../tests/test_execution.py) · [Disposable lab](../tests/test_stdio.py) |
+| D05 | Opt-in output still omits censored results. | [Installed local MCP](../tests/test_execution.py) |
+| D06 | Large output is bounded with a truncation flag. | [Installed local MCP](../tests/test_execution.py) |
+| D07 | A regular failure includes a safe task identifier, host and category. | [Installed local MCP](../tests/test_execution.py) |
+| D08 | A two-host run retains the successful and unreachable outcomes separately. | [Disposable SSH targets](../tests/test_operator.py) |
+| C01 | A canceled queued row never invokes the executor. | [Controlled scheduler](../tests/test_execution.py) |
+| C02 | An active cancellation stays pending until the run terminates. | [Controlled scheduler and installed MCP](../tests/test_execution.py) |
+| C03 | Cancellation after a file change preserves the observed outcome. | [Installed local MCP counter](../tests/test_execution.py) |
+| C04 | Loss of worker confirmation records `unknown` and leaves the counter at one. | [Controlled disconnect](../tests/test_execution.py) |
+| C05 | A timeout preserves partial outcomes in the result and history. | [Installed local MCP](../tests/test_execution.py) |
+| C06 | A second request cannot overlap the active execution. | [Installed local MCP](../tests/test_execution.py) |
+| C07 | Restart recovers the last outcomes and requires reconciliation. | [Killed and restarted installed launcher](../tests/test_execution.py) |
+| C08 | Signed replay returns the existing receipt and original ID with one write. | [Signed SSH approval and catalog restart](../tests/test_operator.py) |
+| C09 | A claim without a receipt blocks another write. | [Signed SSH claim and counter](../tests/test_operator.py) |
+| C10 | An explicit trusted repeat gets a new ID and performs its own write. | [Trusted SSH counter](../tests/test_operator.py) |
+
 ## End-to-end scenarios
 
 The MCP SDK client connects over stdio. The lab runs file operations with Ansible Runner inside a disposable Docker container and reads documentation from the installed `ansible-doc`.

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import subprocess
@@ -212,6 +213,71 @@ class ProfilesTest(unittest.IsolatedAsyncioTestCase):
                             [item["phase"] for item in phases], ["check", "apply", "repeat"]
                         )
                         self.assertEqual([item["counts"]["changed"] for item in phases], [3, 3, 0])
+                        self.assertEqual(native.structuredContent["requested_operation"], "test")
+                        self.assertEqual(native.structuredContent["effective_mode"], "unknown")
+                        self.assertEqual(
+                            [p["effective_mode"] for p in phases], ["check", "apply", "apply"]
+                        )
+                        for args, mode in [
+                            (["--check"], "check"),
+                            (["-C"], "check"),
+                            (["--syntax-check"], "informational"),
+                            (["--list-hosts"], "informational"),
+                        ]:
+                            invocation = {**native_args, "operation": "apply", "args": args}
+                            result = await client.call_tool("run_project", invocation)
+                            self.assertFalse(result.isError, result.structuredContent)
+                            self.assertEqual(result.structuredContent["effective_mode"], mode)
+                        slow = {
+                            **native_args,
+                            "operation": "apply",
+                            "args": [],
+                            "files": {
+                                "site.yml": "- hosts: lab\n  gather_facts: false\n"
+                                "  tasks:\n    - ansible.builtin.command: /bin/true\n"
+                                "    - ansible.builtin.command: sleep 30\n"
+                            },
+                        }
+                        running = asyncio.create_task(client.call_tool("run_project", slow))
+                        for _ in range(80):
+                            await asyncio.sleep(0.15)
+                            rows = (await client.call_tool("list_runs", {})).structuredContent[
+                                "runs"
+                            ]
+                            if rows[0]["execution_state"] == "running":
+                                rid = rows[0]["run_id"]
+                                events = (
+                                    await client.call_tool(
+                                        "get_run_events",
+                                        {
+                                            "run_id": rid,
+                                        },
+                                    )
+                                ).structuredContent
+                                if events.get("phases") and events["phases"][0]["tasks"]:
+                                    break
+                        else:
+                            self.fail("The worker did not report its first task")
+                        await client.call_tool("cancel_run", {"run_id": rid})
+                        canceled = await asyncio.wait_for(running, 15)
+                        self.assertTrue(canceled.isError)
+                        self.assertEqual(canceled.structuredContent["status"], "canceled")
+                        self.assertTrue(
+                            canceled.structuredContent["phases"][0]["tasks"][0]["changed"]
+                        )
+                        miss = await client.call_tool(
+                            "run_project",
+                            {
+                                **native_args,
+                                "operation": "apply",
+                                "args": ["--limit", "missing"],
+                            },
+                        )
+                        self.assertTrue(miss.isError)
+                        self.assertEqual(
+                            miss.structuredContent["phases"][0]["errors"],
+                            [{"code": "no_host_outcomes"}],
+                        )
                         self.assertNotIn("price=", native.model_dump_json())
                         command = docker_command(description["environment_id"])
                         command[-1:-1] = ["--entrypoint", "python"]

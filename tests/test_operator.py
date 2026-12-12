@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import shlex
+import sqlite3
 import subprocess
 import sysconfig
 import tempfile
@@ -362,6 +363,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             await call(step, {**preview, "hosts": ["other"]}, success=False)
             staged = await call(step, preview)
             self.assertEqual(staged["environment_id"], image)
+            self.assertEqual(
+                (staged["requested_operation"], staged["effective_mode"]), ("preview", "check")
+            )
             self.assertEqual(set(staged["hosts"]), {"one.example.test", "two"})
             for c in self.containers.values():
                 command("docker", "exec", c, "test", "!", "-e", "/managed/value")
@@ -370,6 +374,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             applied = await call(apply, {"execution_id": staged["execution_id"]})
             self.assertEqual(applied["revision"], staged["revision"])
             self.assertEqual(applied["environment_id"], image)
+            self.assertEqual(
+                (applied["requested_operation"], applied["effective_mode"]), ("apply", "apply")
+            )
             for h, c in self.containers.items():
                 expected = f"exact-runtime {h} 2.20.11\n".encode()
                 for path, data in [
@@ -382,6 +389,28 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(applied["hosts"][h]["changed"], 2)
             repeated = await call(apply, {"execution_id": staged["execution_id"]})
             self.assertTrue(all(h["changed"] == 0 for h in repeated["hosts"].values()))
+            self.assertEqual(repeated["effective_mode"], "apply")
+            self.assertNotEqual(repeated["run_id"], applied["run_id"])
+            counter = {
+                "site.yml": "- hosts: managed\n  gather_facts: false\n  tasks:\n"
+                "    - ansible.builtin.shell: printf x >> /managed/trusted-count\n"
+            }
+            counted = await call(step, {**preview, "files": counter, "hosts": ["one.example.test"]})
+            args = {"execution_id": counted["execution_id"]}
+            one = await call(apply, args)
+            two = await call(apply, args)
+            self.assertNotEqual(one["run_id"], two["run_id"])
+            self.assertEqual(
+                command(
+                    "docker",
+                    "exec",
+                    self.containers["one.example.test"],
+                    "cat",
+                    "/managed/trusted-count",
+                ),
+                "xx",
+            )
+
             limited = await call(step, {**preview, "args": ["--limit", "web[1]"]})
             self.assertEqual(set(limited["hosts"]), {"two"})
             self.assertEqual(
@@ -449,8 +478,20 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 str(statement),
             )
             command(*prefix, "register", rid, str(statement), str(statement) + ".sig")
-            self.assertEqual((await call(apply, apply_args))["delivery"], "new")
-            self.assertEqual((await call(apply, apply_args))["delivery"], "existing")
+            first = await call(apply, apply_args)
+            self.assertEqual(first["delivery"], "new")
+            self.assertEqual(first["effective_mode"], "apply")
+            self.assertEqual(await call(apply, apply_args), {**first, "delivery": "existing"})
+            async with (
+                stdio_client(params) as (r, w),
+                ClientSession(r, w) as reopened,
+            ):
+                await reopened.initialize()
+                self.assertEqual(
+                    await call(apply, apply_args, rpc=reopened), {**first, "delivery": "existing"}
+                )
+                saved_run = await call("get_run", {"run_id": first["run_id"]}, rpc=reopened)
+                self.assertEqual(saved_run["execution_state"], "passed")
             self.assertEqual(
                 command(
                     "docker", "exec", self.containers["one.example.test"], "cat", "/managed/signed"
@@ -705,6 +746,8 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 )
             repeat = await authorize_apply(await preview(files))
             clean = await authorize_apply(await preview(files, ["--check"]))
+            self.assertEqual(repeat["effective_mode"], "apply")
+            self.assertEqual(clean["effective_mode"], "check")
             for report in (repeat, clean):
                 self.assertTrue(all(v["changed"] == 0 for v in report["hosts"].values()), report)
             locked = files["requirements-remote.txt"]
@@ -903,6 +946,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(partial["status"], "failed")
             self.assertEqual(partial["hosts"]["two"]["dark"], 1)
             self.assertEqual(partial["hosts"]["one.example.test"]["ok"], 1)
+            saved = await client.call_tool("get_run", {"run_id": partial["run_id"]})
+            self.assertEqual(saved.structuredContent["report"]["hosts"], partial["hosts"])
+            self.assertIn("unreachable", {task.get("category") for task in partial["tasks"]})
 
     def approval_policy(self, image):
         approval = str(Path(sysconfig.get_path("scripts")) / "ansible-harness-approval")
@@ -959,6 +1005,11 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 },
             }
         ]
+        plays[0]["tasks"].append(
+            {
+                "ansible.builtin.shell": "printf x >> /managed/signed-count",
+            }
+        )
         project = {
             "entrypoint": "site.yml",
             "files": {"site.yml": json.dumps(plays)},
@@ -1019,8 +1070,38 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         self.inventories["t.dzhaparov"].write_bytes(data)
         first = json.loads(command(*prefix, "execute", rid))
         self.assertEqual(first["status"], "passed", first)
-        self.assertEqual(first["hosts"]["one.example.test"]["changed"], 1)
+        self.assertEqual(first["requested_operation"], "apply")
+        self.assertEqual(first["effective_mode"], "apply")
+        self.assertEqual(first["hosts"]["one.example.test"]["changed"], 2)
         self.assertEqual(
             json.loads(command(*prefix, "execute", rid)), {**first, "delivery": "existing"}
+        )
+        self.assertEqual(
+            command(
+                "docker",
+                "exec",
+                self.containers["one.example.test"],
+                "cat",
+                "/managed/signed-count",
+            ),
+            "x",
+        )
+        from ansible_agent_harness.approval import LEDGER
+
+        # Simulate a controller interruption between the durable claim and receipt.
+        with sqlite3.connect(state / LEDGER) as ledger:
+            ledger.execute("UPDATE executions SET receipt=NULL WHERE id=?", (rid,))
+        with self.assertRaises(subprocess.CalledProcessError) as claimed:
+            command(*prefix, "execute", rid)
+        self.assertIn("Execution claimed", claimed.exception.stderr)
+        self.assertEqual(
+            command(
+                "docker",
+                "exec",
+                self.containers["one.example.test"],
+                "cat",
+                "/managed/signed-count",
+            ),
+            "x",
         )
         command("docker", "exec", self.containers["two"], "test", "!", "-e", "/managed/value")

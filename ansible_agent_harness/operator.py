@@ -1,7 +1,6 @@
 """Native Ansible for a trusted operator workspace."""
 
 import asyncio
-import json
 import os
 from importlib.metadata import version
 from pathlib import Path
@@ -12,7 +11,7 @@ from mcp.server.stdio import stdio_server
 
 from .execution import run_native
 from .history import TOOLS as HISTORY_TOOLS
-from .history import RunHistory, history_tools
+from .history import RunHistory, history_tools, tool_result
 from .server import (
     HARNESS_VERSION,
     describe_module,
@@ -20,6 +19,7 @@ from .server import (
     reject_unknown_tools,
     search_modules,
 )
+
 
 def serve_operator(workspace, inventory=None, check_inventory=None, *, history_path=None):
     directory = Path(workspace).resolve(strict=True)
@@ -99,6 +99,7 @@ def serve_operator(workspace, inventory=None, check_inventory=None, *, history_p
                 "ansible_core": version("ansible-core"),
                 "ansible_runner": version("ansible-runner"),
             }
+
     @server.call_tool(validate_input=False)
     async def call_tool(name, arguments):
         try:
@@ -113,32 +114,40 @@ def serve_operator(workspace, inventory=None, check_inventory=None, *, history_p
                 output = arguments.get("include_output", False)
                 timeout = arguments.get("timeout")
                 if (
-                    type(preview) is not bool or type(output) is not bool
-                    or timeout is not None and (type(timeout) is not int or timeout < 1)
-                    or not isinstance(entry, str) or not entry or "\x00" in entry
+                    type(preview) is not bool
+                    or type(output) is not bool
+                    or timeout is not None
+                    and (type(timeout) is not int or timeout < 1)
+                    or not isinstance(entry, str)
+                    or not entry
+                    or "\x00" in entry
                     or not isinstance(args, list)
                     or not all(isinstance(v, str) and "\x00" not in v for v in args)
                 ):
                     raise ValueError
                 selected = check_inventory if preview else inventory
                 operation = "preview" if preview else "apply"
-                data = await history.run(operation, lambda _id, cancel, progress: run_native(
-                    directory, str(selected) if selected else None, entry,
-                    ["--check", "--diff", *args] if preview else args,
-                    cancel=cancel, progress=progress, requested_operation=operation,
-                    include_output=output, timeout=timeout,
-                ))
+                data = await history.run(
+                    operation,
+                    lambda _id, cancel, progress: run_native(
+                        directory,
+                        str(selected) if selected else None,
+                        entry,
+                        ["--check", "--diff", *args] if preview else args,
+                        cancel=cancel,
+                        progress=progress,
+                        requested_operation=operation,
+                        include_output=output,
+                        timeout=timeout,
+                    ),
+                )
             else:
                 data = await asyncio.to_thread(dispatch, name, arguments)
         except (KeyError, TypeError, ValueError):
             data = {"status": "invalid", "errors": [{"code": "invalid_tool_arguments"}]}
         except Exception:
             data = {"status": "error", "errors": [{"code": "runner_error"}]}
-        return types.CallToolResult(
-            isError=data["status"] not in {"ok", "passed"},
-            structuredContent=data,
-            content=[types.TextContent(type="text", text=json.dumps(data))],
-        )
+        return tool_result(data)
 
     async def serve():
         async with stdio_server() as (read, write):

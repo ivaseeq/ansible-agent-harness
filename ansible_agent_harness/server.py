@@ -18,6 +18,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import McpError
 
+from .execution import public_report
 from .fingerprint import source_fingerprint
 from .lab import run_lab
 from .project import PROPERTIES, run_project
@@ -33,6 +34,10 @@ HARNESS_VERSION = version("ansible-agent-harness")
 _SOURCE_FINGERPRINT = source_fingerprint()
 server = Server("ansible-agent-harness", version=HARNESS_VERSION)
 busy = Lock()
+WORKER_CONTROL = "managed_run_state"
+managed_cancel = Event()
+managed_progress = {}
+
 tools = {
     "environment_info": "Show installed Python, Ansible Core, Runner and collection versions.",
     "describe_copy": "Show installed ansible.builtin.copy arguments and the lab restrictions.",
@@ -123,6 +128,14 @@ async def list_tools():
         )
     if os.environ.get("HARNESS_PROJECT_WORKER") == "1":
         definitions.append(project_tool())
+    if os.environ.get("HARNESS_MANAGED_WORKER") == "1":
+        definitions.append(
+            types.Tool(
+                name=WORKER_CONTROL,
+                description="Poll or cancel this disposable worker.",
+                inputSchema={"type": "object", "properties": {"cancel": {"type": "boolean"}}},
+            )
+        )
     return definitions
 
 
@@ -226,7 +239,7 @@ def search_modules(arguments):
     return {"status": "ok", "modules": matches[:limit], "truncated": len(matches) > limit}
 
 
-def dispatch(name, arguments):
+def dispatch(name, arguments, **control):
     if name == "describe_module":
         return describe_module(arguments)
     if name == "search_modules":
@@ -256,25 +269,29 @@ def dispatch(name, arguments):
                 ("check",),
                 include_diff=arguments.get("include_diff", False),
                 native_content=native_content,
+                **control,
             ),
             "revision": checked["revision"],
         }
     if name == "apply_playbook":
         return {
-            **run_lab(tasks, ("apply",), native_content=native_content),
+            **run_lab(tasks, ("apply",), native_content=native_content, **control),
             "revision": checked["revision"],
         }
     if name == "test_playbook":
-        return {**run_lab(tasks, native_content=native_content), "revision": checked["revision"]}
+        return {
+            **run_lab(tasks, native_content=native_content, **control),
+            "revision": checked["revision"],
+        }
     return invalid_arguments()
 
 
-def dispatch_one(name, arguments):
+def dispatch_one(name, arguments, **control):
     # Cancelling the MCP request does not stop Runner in the worker thread.
     if not busy.acquire(blocking=False):
         return {"status": "error", "errors": [{"code": "lab_busy"}]}
     try:
-        return dispatch(name, arguments)
+        return dispatch(name, arguments, **control)
     except Exception:
         return {"status": "error", "errors": [{"code": "internal_error"}]}
     finally:
@@ -283,16 +300,30 @@ def dispatch_one(name, arguments):
 
 @server.call_tool(validate_input=False)
 async def call_tool(name, arguments):
-    if name == PROJECT_TOOL and os.environ.get("HARNESS_PROJECT_WORKER") == "1":
-        cancelled = Event()
+    def observe(report):
+        global managed_progress
+        managed_progress = public_report(report)
+
+    managed = os.environ.get("HARNESS_MANAGED_WORKER") == "1"
+    if managed and name == WORKER_CONTROL:
+        if arguments.get("cancel") is True:
+            managed_cancel.set()
+        data = {"status": "ok", "progress": managed_progress}
+    elif name == PROJECT_TOOL and os.environ.get("HARNESS_PROJECT_WORKER") == "1":
+        cancelled = managed_cancel if managed else Event()
         try:
             data = await asyncio.to_thread(
-                run_project, arguments, environment_info, cancelled.is_set
+                run_project,
+                arguments,
+                environment_info,
+                cancelled.is_set,
+                progress=observe if managed else None,
             )
         finally:
             cancelled.set()
     else:
-        data = await asyncio.to_thread(dispatch_one, name, arguments)
+        control = {"cancelled": managed_cancel.is_set, "progress": observe} if managed else {}
+        data = await asyncio.to_thread(dispatch_one, name, arguments, **control)
     data["environment_id"] = os.environ["HARNESS_IMAGE_ID"]
     return types.CallToolResult(
         isError=data["status"] not in {"ok", "valid", "passed"},
@@ -315,7 +346,9 @@ def reject_unknown_tools(mcp_server: Server, registered_names: Collection[str]) 
 
 reject_unknown_tools(
     server,
-    tools.keys() | ({PROJECT_TOOL} if os.environ.get("HARNESS_PROJECT_WORKER") == "1" else set()),
+    tools.keys()
+    | ({PROJECT_TOOL} if os.environ.get("HARNESS_PROJECT_WORKER") == "1" else set())
+    | ({WORKER_CONTROL} if os.environ.get("HARNESS_MANAGED_WORKER") == "1" else set()),
 )
 
 

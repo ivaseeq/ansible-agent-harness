@@ -205,7 +205,11 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                     "apply_playbook",
                     "test_playbook",
                 }
-                self.assertEqual(set(listed), no_args | playbook_tools | {"describe_module"})
+                history = {"list_runs", "get_run", "get_run_events", "cancel_run", "reconcile_run"}
+                self.assertEqual(
+                    set(listed), no_args | playbook_tools | {"describe_module"} | history
+                )
+                listed = {name: tool for name, tool in listed.items() if name not in history}
                 for name, tool in listed.items():
                     with self.subTest(tool=name):
                         required = (

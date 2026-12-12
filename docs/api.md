@@ -7,11 +7,10 @@ Connect over stdio with `ansible-harness-stdio`. Initialize the session and call
 With `--workspace`, call `run_playbook` with a playbook `entrypoint` and an
 optional array of native `args`. The tool runs the files in place with the
 operator's configured inventory. `preview: true` selects the check inventory
-and adds `--check --diff`. `include_output: true` returns the last 64 KiB of
-native output. By default, the result contains the exit code, Runner status,
-host recap and up to 256 task outcomes identified by task number and host.
-A run with no host outcomes fails. Informational options such as
-`--list-hosts` and `--syntax-check` return the native exit status. Use
+and adds `--check --diff`. Set `timeout` to a positive number of seconds to
+override the Runner job timeout. The result contains the exit code, Runner
+status, host recap and up to 256 task outcomes identified by task number and
+host. Use
 `describe_module` and `search_modules` to query documentation in this
 environment. The operator workspace accepts all installed Ansible modules.
 
@@ -23,6 +22,78 @@ version and collection version mapping. Pass its returned profile to
 argument array. The operation can be `preview`, `apply` or `test`. The latter
 expects a clean repeat after applying on the same disposable target.
 [Project example](quickstart.md#run-a-role-from-an-ansible-project)
+
+## Execution reports
+
+The top-level request and each executed phase include `requested_operation`
+(`preview`, `apply` or `test`) and `effective_mode`. Preflight errors can
+leave the mode `unknown`.
+
+| Effective mode | Interpretation |
+|---|---|
+| `check` | The native invocation enables check mode through a preview or a flag such as `--check` or `-C`. |
+| `apply` | The native invocation runs tasks in ordinary execution mode. An idempotent repeat can have zero changes. |
+| `informational` | The invocation requests syntax checking, listing, help or version information. |
+| `unknown` | There is insufficient evidence to classify the invocation, or the top-level report has phases with different modes. Read the phase modes for a multi-phase test. |
+
+The mode describes the invocation. Ansible allows individual tasks to override
+check mode. A task outcome and its `changed` value describe what Ansible
+reported, and a file postcondition records independently verified bytes when
+available. An ordinary invocation with an empty host selection returns
+`no_host_outcomes`. Informational invocations can pass with an empty recap.
+[Ansible check mode](https://docs.ansible.com/projects/ansible-core/2.20/playbook_guide/playbooks_checkmode.html)
+
+Native and SSH diagnostics use selected Runner task outcomes and host counters.
+A task report identifies the host and a task ordinal and gives an outcome and
+a failure category when applicable. `hosts_complete` indicates a complete
+recap within the report limits. Before a recap, counters describe observed
+events and can undercount changes for censored tasks. `tasks_truncated` and
+`hosts_truncated` indicate when a report exceeded its caps.
+
+In operator mode, `include_output: true` includes up to 16 KiB from
+`stdout`, `stderr` and `msg` fields in non-censored task results.
+`output_truncated` indicates when older output was dropped. Treat this
+opt-in output as sensitive. The saved history always omits this output and
+any opt-in lab diffs. Default reports omit Runner console text, task names,
+task arguments and raw module results. Custom playbook logging and callback
+configuration follow the operator's Ansible configuration.
+[Runner event interface](https://ansible.readthedocs.io/projects/runner/en/stable/python_interface/)
+
+## Local run history
+
+The launcher stores a redacted run history in SQLite. The default directory
+is `${XDG_STATE_HOME:-$HOME/.local/state}/ansible-agent-harness`, scoped to the
+workspace, catalog file, or current directory and fixed image. Supply
+`--history /absolute/path/runs.sqlite3` to select a database explicitly.
+The launcher and history tools only need local state.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `list_runs` | Optional `limit` (1–100, default 20) | Most recent run summaries. |
+| `get_run` | `run_id` | Current state and saved report, including partial outcomes when available. |
+| `get_run_events` | `run_id` | Bounded task outcomes, grouped by phase where applicable. |
+| `cancel_run` | `run_id` | Requests cancellation and returns the current state. |
+| `reconcile_run` | `run_id` | Records an operator's acknowledgement that execution and target state have been checked after an unknown result. |
+
+`wait_state` tracks the original client request. `execution_state` tracks the
+worker. A queued cancellation prevents dispatch. Once work starts, the state
+is `cancel_requested` until the worker reports a final result. A confirmed
+stop is `canceled`. `timed_out` records a reported timeout and keeps available
+outcomes. Cancellation and timeout do not roll back changes or prove that a
+remote asynchronous task stopped. A concurrent execution in the same history
+scope receives `runner_busy` or `lab_busy`.
+
+If the launcher loses confirmation or reopens a history with an unfinished
+run, the state becomes `unknown`. New runs in that scope require reconciliation.
+Check any continuing process and the target state before acknowledging the
+run. The acknowledgement releases the guard and preserves the recorded
+outcomes. It does not resume the operation.
+
+A signed SSH request has a separate durable execution claim. Re-delivering a
+completed request returns its saved receipt with `delivery: existing` and the
+original `run_id`. A claim without a receipt blocks execution of that request.
+A new explicit trusted apply is a separate run with its own `run_id`.
+[Approval and execution](approval.md)
 
 ## Discovery and environment
 
@@ -81,4 +152,4 @@ An unregistered tool name returns JSON-RPC error `-32602` with the message `Unkn
 | Run `failed`, phase `failed`, `timeout` or `canceled` | Inspect the phase outcomes and postcondition. A phase can fail on Runner execution, missing or unexpected events, or a mismatch in actual files, bytes, or mode. |
 | `internal_error`, `lab_io` | Check the local launcher and environment. If the error persists, report a sanitized reproduction with the profile or image ID and error code. |
 
-An MCP client cancellation can end waiting before the Runner stops. With a fixed-image session, further calls can receive `lab_busy` until the active work finishes or times out. In catalog mode, a canceled preparation can continue in the same session. Once the service is available, a new run gets a new `run_id` and its own empty target.
+A canceled catalog preparation can continue in the same session. Use the run history to check an execution after the client stops waiting. A new disposable run starts with its own empty target.

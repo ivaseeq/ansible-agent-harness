@@ -283,7 +283,16 @@ def _verify_postcondition(target, specs, tasks, expect_absent):
     return errors
 
 
-def _run_phase(work, tasks, phase, include_diff=False, task_modules=None):
+def _run_phase(
+    work,
+    tasks,
+    phase,
+    include_diff=False,
+    task_modules=None,
+    *,
+    cancelled=lambda: False,
+    progress=None,
+):
     import ansible_runner
 
     project = work / "project"
@@ -323,6 +332,17 @@ def _run_phase(work, tasks, phase, include_diff=False, task_modules=None):
     )
 
     events = _PhaseEvents(tasks, include_diff=include_diff, task_modules=task_modules)
+
+    def observe(event):
+        events.observe(event)
+        if progress and event.get("event") not in {"verbose", "playbook_on_start"}:
+            update = events.result(phase, "running", None)
+            update.update(status="running", errors=[])
+            progress(update)
+        return False
+
+    if cancelled():
+        return events.result(phase, "canceled", None)
     try:
         runner = ansible_runner.run(
             private_data_dir=str(work),
@@ -339,22 +359,32 @@ def _run_phase(work, tasks, phase, include_diff=False, task_modules=None):
                 "ANSIBLE_REMOTE_TEMP": str(work / "remote"),
                 "ANSIBLE_DISPLAY_ARGS_TO_STDOUT": "False",
             },
-            event_handler=events.observe,
-            cancel_callback=lambda: False,
+            event_handler=observe,
+            cancel_callback=cancelled,
         )
     except Exception:
         return events.result(phase, "failed", None)
     return events.result(phase, runner.status, runner.rc)
 
 
-def run_lab(specs: list[dict], phases=_PHASES, *, include_diff=False, native_content=False) -> dict:
+def run_lab(
+    specs: list[dict],
+    phases=_PHASES,
+    *,
+    include_diff=False,
+    native_content=False,
+    cancelled=lambda: False,
+    progress=None,
+) -> dict:
     """Run validated tasks after the caller bounds every input."""
     # Auto-add type for old-style copy specs without explicit type.
     specs = [{"type": "copy", **s} if "type" not in s else s for s in specs]
     operation = "test" if len(phases) > 1 else "preview" if phases[0] == "check" else "apply"
     modes = ["check" if phase == "check" else "apply" for phase in phases]
     result = {
-        "run_id": uuid4().hex, "status": "failed", "phases": [],
+        "run_id": uuid4().hex,
+        "status": "failed",
+        "phases": [],
         **operation_fields(operation, modes),
     }
     try:
@@ -367,8 +397,33 @@ def run_lab(specs: list[dict], phases=_PHASES, *, include_diff=False, native_con
             task_modules = _task_modules(specs)
 
             for phase in phases:
-                phase_result = _run_phase(work / phase, tasks, phase, include_diff, task_modules)
-                phase_result.update(operation_fields(operation, ["check" if phase == "check" else "apply"]))
+
+                def observe(update):
+                    phase_update = {
+                        **update,
+                        **operation_fields(
+                            operation,
+                            [
+                                "check" if phase == "check" else "apply",
+                            ],
+                        ),
+                    }
+                    progress(
+                        {**result, "status": "running", "phases": [*result["phases"], phase_update]}
+                    )
+
+                phase_result = _run_phase(
+                    work / phase,
+                    tasks,
+                    phase,
+                    include_diff,
+                    task_modules,
+                    cancelled=cancelled,
+                    progress=observe if progress else None,
+                )
+                phase_result.update(
+                    operation_fields(operation, ["check" if phase == "check" else "apply"])
+                )
                 result["phases"].append(phase_result)
                 expect_absent = phase == "check"
                 verification_errors = _verify_postcondition(target, specs, tasks, expect_absent)
@@ -381,6 +436,10 @@ def run_lab(specs: list[dict], phases=_PHASES, *, include_diff=False, native_con
                 if postcondition["status"] != "passed" and phase_result["status"] == "passed":
                     phase_result["status"] = "failed"
                 if phase_result["status"] != "passed":
+                    result["status"] = {
+                        "timeout": "timed_out",
+                        "canceled": "canceled",
+                    }.get(phase_result["status"], "failed")
                     return result
     except OSError:
         result["errors"] = ["lab_io"]

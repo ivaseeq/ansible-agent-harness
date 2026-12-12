@@ -1,56 +1,64 @@
 # Implementation roadmap
 
-## 1. Устанавливаемый проект и окружения
+## 0.1.4 — local lab and operator workflow
 
-- [x] 1.1 Создать пакет, команду запуска MCP, конфигурацию оператора и проверку подключения через реальный клиент.
-- [ ] 1.2 Реализовать установку версий Ansible и коллекций по запросу, разрешение зависимостей, изоляцию, кеш и идентичность собранной среды.
-- [ ] 1.3 Проверить совместное использование разных версий, установку внешней коллекции и обработку несовместимых зависимостей.
+- The installed stdio launcher offers native Ansible documentation, literal file
+  validation, isolated preview and byte verification. The catalog prepares
+  exact Python, Ansible and collection combinations.
+- Native operator and catalog SSH runs use ordinary Ansible projects and
+  arguments. The SSH workflow supports literal logins, FQDN inventory names,
+  separate preview and apply identities, and signed approval over a pinned
+  project and environment.
+- Distribution checks cover the installed package, source archive, native
+  runtime and notices. Public distribution and protected CI approval remain
+  separate release decisions.
 
-## 2. Составление и запуск сценариев
+[Quickstart](quickstart.md) · [Release and verification](release.md) · [Notices](third-party-notices.md)
 
-- [ ] 2.1 Реализовать поиск и описание модулей из выбранной среды, проверки аргументов и понятную диагностику.
-- [ ] 2.2 Реализовать типизированный вызов команды/модуля и пакет playbook, файлов, шаблонов и ролей, с проверяемой идентичностью содержимого.
-- [ ] 2.3 Подключить Runner, изолированную тестовую цель и операторский SSH-inventory. Возвращать JSON с результатом каждого узла и задачи.
-- [ ] 2.4 Реализовать проверку пробной записи и постусловий, а также отдельный тест сходимости. Проверить пустую группу, недоступный узел, сбой модуля и чувствительный вывод.
+## 0.2 — execution reports and recovery
 
-## 3. Согласование и поставка
+- Report the requested operation and native invocation mode for each run
+  and phase. Capture bounded per-host and per-task outcomes through Runner.
+- Keep raw Runner output out of default responses and durable history.
+  Offer bounded, explicit output in the operator workspace.
+- Record execution and client wait states in a local SQLite history. Keep
+  partial outcomes, require reconciliation after an unknown outcome, and
+  return signed receipts without repeating the original execution.
+- Verify the 26 scenarios on the candidate revision with an installed
+  wheel, isolated targets, and independent review.
 
-- [ ] 3.1 Реализовать запрос на продвижение, отдельное одобрение, сверку ревизии, окружения, параметров и целей, истечение срока и защиту от повторного запуска.
-- [ ] 3.2 Проверить полный путь через MCP на одноразовых целях, включая применение на второй цели исключительно с валидным одобрением. Испытать изменение согласованных полей и частичный отказ.
-- [ ] 3.3 Поставить инструкции установки, пример подключения клиента, настройку целевых хостов и порядок восстановления после прерывания.
+[Acceptance matrix](acceptance.md#02-run-acceptance) · [API](api.md)
 
-## 4. Безопасный этап — файловый сценарий и передача в CI
+## 0.3 — Ansible compatibility
 
-- [x] 4.1 Принять ограниченный playbook для copy, проверить ключи по установленному модулю и вернуть структурированную диагностику через stdio MCP.
-- [x] 4.2 Проверить прогноз, запись, байты, режим и сходимость в одноразовой локальной лаборатории через клиент MCP. Проверить отказы и отсутствие чувствительного вывода.
-- [ ] 4.3 Передать запрос для конкретного снимка целей в доверенный CI, повторить испытание и проверить независимую подпись, срок, неизменность и однократное использование решения без подключения к серверам.
+- Exercise roles, handlers, templates, inventory variables, Vault, and dynamic
+  inventory with representative existing repositories.
+- Resolve project requirements through Ansible Galaxy and record the resulting
+  environment. Expand snapshots to handle binary files and selected exclusions.
+- Verify compatibility for limits, tags, extra vars, check and diff. Evaluate
+  native ad hoc execution and remove redundant validation where safe.
 
-Локальная часть 4.3 прошла через установленный CLI, настоящий повтор MCP-теста, подпись временным ключом и регистрацию в SQLite. Приёмка в защищённом CI с раздельными правами и ключом независимого утверждающего остаётся открытой. [Лабораторный протокол](experiments.md)
+## 0.4 — agent workflow
 
-## 5. Интерактивная лаборатория
+- Add filtered host outcomes, actionable compatibility diagnostics, and
+  reusable prepared environments across sessions.
+- Compare the complete MCP and CLI workflows on time and success rate.
+  Measure context and token usage in an agreed benchmark.
 
-- [x] 5.1 Принимать обычный Ansible YAML и показывать документацию установленных модулей. Развести штатный прогноз, разовую пробную запись и явно запрошенный тест идемпотентности. Проверить удаление временных файлов и отсутствие записи в Git.
-- [x] 5.2 Подготовить два профиля Python, Ansible и коллекций из операторского каталога. Через MCP проверить фактические версии, документацию коллекции, запуск на обоих профилях и отказ при несоответствии ожиданиям.
-- [x] 5.3 Проверить прогрессивный поиск через штатный индекс ansible-doc и точную документацию выбранной среды, включая недопустимые аргументы и отказ в исполнении модулей вне лабораторной политики.
-- [x] 5.4 Добавить GitHub Actions для формата, lint, сборки пакета и обоих локальных профилей, запуска unit и E2E установленным клиентом. Проверить ошибки, сбой, отмену, повтор, очистку и отсутствие утечек.
-- [x] 5.5 Измерить число вызовов, время и объективную успешность MCP и обычного Ansible CLI на эквивалентном локальном файловом сценарии. Указать, доступна ли телеметрия токенов.
+## 0.5 — optional team server
 
-## 6. Подготовка международного проекта
+- Add users and roles, a project and inventory registry, references to
+  protected credentials, job queues, scheduling, approval and audit history.
+- Use the same execution and approval contracts as the standalone launcher.
+  Keep installation and local operation independent of the team service.
 
-- [x] 6.1 Перевести пользовательское руководство, API, диагностику и примеры на английский. Описать условия участия, политику безопасности, поддерживаемые среды, SemVer и журнал изменений.
-- [x] 6.2 Добавить проверку зависимостей и секретов и ручную проверку релизного кандидата без публикации.
-- [x] 6.3 Оценить лицензирование собственного пакета, получить решение владельца и проверить включение выбранной лицензии в артефакты Harness.
-- [x] 6.4 Зафиксировать решение по стеку MCP и Ansible с оценкой Python, Rust, Go, Zig и TypeScript и условиями пересмотра.
-- [ ] 6.5 Перед публикацией проверить обязательства по сторонним компонентам конкретных артефактов, включая базовые пакеты обоих образов, уведомления и соответствующие исходники.
+## 0.6 — team administration
 
-Для обоих сохранённых образов Linux arm64 проверены OCI-манифесты, слои, BuildKit provenance и байты исходников и лицензии Harness. Из образов восстановлен исходный комплект Harness и офлайн повторена сборка пакета. Для базы проверены исходники 61 точной версии Debian и двух выпусков CPython. Для Python зафиксированы исходные архивы и связь wheel с установленными файлами, проверены исходники 141 Rust crate. Архив `ansible.posix` в передаваемом слое `compat` сопоставлен с установленной коллекцией и тегом исходников. [Уведомления и доказательства аудита](third-party-notices.md)
+- Add a web interface for configuring projects, inventory, environments and
+  schedules. Expose running and historical outcomes through the team API.
 
-Локальный этап завершён для обоих проверенных digest Linux arm64. Собран переносимый архив с фактическими исходниками и уведомлениями, подписанными данными Debian и CPython, материалами Runner, отдельными манифестами образов и автономной проверкой. Пункт остаётся открытым для внешнего распространения до заключения по Runner, подтверждения недостающих входов нативной сборки и проверки доставки материалов получателю. [Комплект и команды проверки](audit/source-notice-bundle.md)
+## 1.0 — stable distribution
 
-## 7. Проверки по результатам сравнения компонентов
-
-- [x] 7.1 Зафиксировать обзор аналогов, подтвердить приоритет точного поиска и проверить схемы структурированных ошибок через настоящий MCP-клиент.
-- [x] 7.2 Сверить JSON-RPC обработку незарегистрированного инструмента с согласованной версией MCP в режимах фиксированного образа и каталога. Сохранить диагностический результат для ошибочных аргументов зарегистрированного инструмента.
-- [x] 7.3 Добавить в CI эталонной платформы проверку установленной команды на дополнительной заявленной версии CPython. Сверить `initialize` и `tools/list` вне checkout.
-
-Локальные результаты приёмки описаны в протоколе. Владелец выбрал GPL-3.0-or-later для собственного кода Harness. В приватном репозитории Actions разрешены, но в удалённой ветке `main` нет workflow, поэтому GitHub-hosted приёмка текущих изменений остаётся открытой. Независимый операторский контур согласования также остаётся открытым. [Лабораторный протокол](experiments.md) · [Репетиция релиза и лицензирование](release.md)
+- Confirm API compatibility, migrations, backup and recovery. Complete the
+  independent architecture, security, and licensing reviews for the specific
+  artifacts proposed for release.

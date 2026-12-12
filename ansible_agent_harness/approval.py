@@ -404,8 +404,11 @@ def register(config_path, request_id, playbook_path, statement_path, signature_p
     }
 
 
-def execute_registered(config_path, request_id):
+def execute_registered(
+    config_path, request_id, *, run_id=None, cancel=lambda: False, progress=None
+):
     from .approved_project import run_snapshot
+    from .execution import operation_fields, public_report
 
     policy = Policy.load(config_path, request_id=request_id)
     if policy.inventories is None:
@@ -428,8 +431,18 @@ def execute_registered(config_path, request_id):
                 raise ApprovalError(
                     "Execution claimed. Reconcile target state before authorizing another write."
                 )
-            return {**strict_json(existing["receipt"]), "delivery": "existing"}
+            return {
+                **operation_fields("apply", []),
+                **strict_json(existing["receipt"]),
+                "delivery": "existing",
+            }
         validate_time(manifest, int(time.time()))
+        if cancel():
+            return {
+                **operation_fields("apply", []),
+                "status": "canceled",
+                "errors": [{"code": "canceled_before_start"}],
+            }
         db.execute("INSERT INTO executions(id) VALUES (?)", (request_id,))
         db.commit()
         # A crash anywhere after this durable claim can never automatically replay a write.
@@ -439,8 +452,16 @@ def execute_registered(config_path, request_id):
             preview=False,
             native_limit=manifest.get("native_limit", False),
             execution_hosts=manifest.get("execution_hosts"),
+            cancel=cancel,
+            progress=progress,
         )
-        receipt = {"request_id": request_id, "revision": manifest["revision"], **report}
+        receipt = {
+            "run_id": run_id or uuid.uuid4().hex,
+            "request_id": request_id,
+            "revision": manifest["revision"],
+            "execution_state": report["status"],
+            **public_report(report),
+        }
         db.execute("UPDATE executions SET receipt=? WHERE id=?", (canonical(receipt), request_id))
     return {**receipt, "delivery": "new"}
 

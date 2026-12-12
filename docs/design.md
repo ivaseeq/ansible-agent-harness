@@ -35,3 +35,29 @@
 ### Границы безопасного этапа
 
 На этом этапе доступен ограниченный playbook с буквальными файловыми задачами. Одноразовая цель — дерево файлов внутри контейнера без сети. Сервис возвращает документацию установленных модулей и список версий своего образа. Отдельная SSH-цель и production-исполнитель остаются задачами проекта. Если оператор явно отправляет запрос в CI, доверенный процесс повторяет испытание и получает снимок целей для независимой подписи. Регистрация подписанного решения выполняется в этом отдельном контуре.
+## Run result and history decisions
+
+The controller uses Runner event callbacks for task and host metadata and
+retains the worker's confirmation as the authoritative terminal state.
+Parsing arguments with the installed Ansible CLI parser preserves aliases,
+combined short options, option values, and informational commands. A second
+implementation of the option grammar would need to track each supported Core
+release. The parser is used for classification only. Runner invokes the actual
+command with its original argument tokens. Mixed-phase reports give each phase
+its own mode. [Ansible CLI reference](https://docs.ansible.com/projects/ansible-core/2.20/cli/ansible-playbook.html)
+
+Runner can retain full event payloads, which can include task values and
+console text. The controller instead observes selected outcome events, drops
+Runner's event files, and persists only its projected reports. Runner's
+cancellation callback lets the worker acknowledge shutdown and send receipts
+after cancellation. Killing the Docker client alone would lose that
+acknowledgement and any uncollected results.
+[Runner 2.4.3 Python interface](https://github.com/ansible/ansible-runner/blob/2.4.3/docs/python_interface.rst)
+
+SQLite gives separate readers access to active state while a lease held by the
+launcher serializes changes. The state commits before dispatch and after
+observed progress. A lease can be released by process death while a native or
+remote task is still active. Recovery therefore treats abandoned execution as
+unknown and requires operator reconciliation. The signed decision ledger
+retains its own durable claim so an interruption between write and receipt
+cannot authorize replay. [SQLite transaction semantics](https://www.sqlite.org/lang_transaction.html)

@@ -16,23 +16,30 @@ from mcp import types
 
 from .execution import operation_fields, public_report
 
-ACTIVE = ("queued", "running", "cancel_requested")
 TOOLS = {
     "list_runs": ("List recent executions in this launcher scope.", {"limit": {"type": "integer"}}),
     "get_run": ("Read the saved state and report for one run.", {"run_id": {"type": "string"}}),
-    "get_run_events": ("Read the bounded task outcomes saved for one run.", {"run_id": {"type": "string"}}),
+    "get_run_events": (
+        "Read the bounded task outcomes saved for one run.",
+        {"run_id": {"type": "string"}},
+    ),
     "cancel_run": ("Request cancellation of an active run.", {"run_id": {"type": "string"}}),
-    "reconcile_run": ("Acknowledge that an unknown run and its target state have been reconciled.",
-                      {"run_id": {"type": "string"}}),
+    "reconcile_run": (
+        "Acknowledge that an unknown run and its target state have been reconciled.",
+        {"run_id": {"type": "string"}},
+    ),
 }
 
 
 def history_tools():
     return [
         types.Tool(
-            name=name, description=description,
+            name=name,
+            description=description,
             inputSchema={
-                "type": "object", "properties": fields, "additionalProperties": False,
+                "type": "object",
+                "properties": fields,
+                "additionalProperties": False,
                 "required": [] if name == "list_runs" else ["run_id"],
             },
         )
@@ -42,6 +49,14 @@ def history_tools():
 
 def failure(code, *, status="error"):
     return {"status": status, "errors": [{"code": code}]}
+
+
+def tool_result(report):
+    return types.CallToolResult(
+        isError=report["status"] not in {"ok", "valid", "passed"},
+        structuredContent=report,
+        content=[types.TextContent(type="text", text=json.dumps(report))],
+    )
 
 
 class RunHistory:
@@ -82,18 +97,25 @@ class RunHistory:
             return None
         return file
 
+    @staticmethod
+    def recover_rows(db):
+        now = time.time()
+        db.execute(
+            "UPDATE runs SET state='unknown', wait_state='disconnected', updated_at=? "
+            "WHERE state IN ('running','cancel_requested')",
+            (now,),
+        )
+        db.execute(
+            "UPDATE runs SET state='canceled', wait_state='disconnected', updated_at=? "
+            "WHERE state='queued'",
+            (now,),
+        )
+
     def recover(self):
         lease = self.lease()
         if lease is not None:
             with lease, self.db() as db:
-                db.execute(
-                    "UPDATE runs SET state='unknown', wait_state='disconnected', updated_at=? "
-                    "WHERE state IN ('running','cancel_requested')", (time.time(),)
-                )
-                db.execute(
-                    "UPDATE runs SET state='canceled', wait_state='disconnected', updated_at=? "
-                    "WHERE state='queued'", (time.time(),)
-                )
+                self.recover_rows(db)
 
     def change(self, run_id, report, state=None):
         safe = json.dumps(public_report(report))
@@ -107,10 +129,11 @@ class RunHistory:
         with self.db() as db:
             db.execute(
                 """UPDATE runs SET
-                   state=CASE state WHEN 'queued' THEN 'canceled' ELSE 'cancel_requested' END,
+                   state=CASE state WHEN 'queued' THEN 'canceled' WHEN 'running' THEN 'cancel_requested'
+                              ELSE state END,
                    wait_state=CASE WHEN ? THEN 'canceled' ELSE wait_state END, updated_at=?
-                   WHERE id=? AND state IN ('queued','running','cancel_requested')""",
-                (detached, time.time(), run_id),
+                   WHERE id=? AND (? OR state IN ('queued','running','cancel_requested'))""",
+                (detached, time.time(), run_id, detached),
             )
 
     def cancelled(self, run_id):
@@ -127,6 +150,7 @@ class RunHistory:
         now = time.time()
         try:
             with self.db() as db:
+                self.recover_rows(db)
                 blocked = db.execute(
                     "SELECT id FROM runs WHERE state='unknown' AND reconciled_at IS NULL "
                     "ORDER BY created_at DESC LIMIT 1"
@@ -158,25 +182,33 @@ class RunHistory:
                     ).rowcount
                 if started:
                     try:
-                        report = {**fields, **execute(run_id, lambda: self.cancelled(run_id), progress)}
+                        report = {
+                            **fields,
+                            **execute(run_id, lambda: self.cancelled(run_id), progress),
+                        }
                     except Exception:
                         report = {**report, **failure("worker_result_unknown", status="unknown")}
                 else:
                     report = {**fields, **failure("canceled_before_start", status="canceled")}
                 state = report["status"]
-                if report.get("delivery") == "existing" and report.get("run_id"):
-                    with self.db() as db:
-                        db.execute("DELETE FROM runs WHERE id=?", (run_id,))
-                    return report
+                receipt_id = report.get("run_id") if report.get("delivery") == "existing" else None
                 with self.db() as db:
                     safe = json.dumps(public_report(report))
+                    if receipt_id:
+                        db.execute("BEGIN IMMEDIATE")
+                        if db.execute("SELECT 1 FROM runs WHERE id=?", (receipt_id,)).fetchone():
+                            db.execute("DELETE FROM runs WHERE id=?", (run_id,))
+                            db.commit()
+                            return report
                     db.execute(
                         """UPDATE runs SET report=?, state=?, updated_at=?,
-                           wait_state=CASE wait_state WHEN 'waiting' THEN 'returned' ELSE wait_state END
-                           WHERE id=?""",
-                        (safe, state, time.time(), run_id),
+                           wait_state=CASE wait_state WHEN 'waiting' THEN 'returned' ELSE wait_state END,
+                           id=? WHERE id=?""",
+                        (safe, state, time.time(), receipt_id or run_id, run_id),
                     )
-                return {**report, "run_id": run_id, "execution_state": state}
+                    if receipt_id:
+                        db.commit()
+                return {**report, "run_id": receipt_id or run_id, "execution_state": state}
 
         job = asyncio.create_task(asyncio.to_thread(invoke))
         try:
@@ -185,7 +217,18 @@ class RunHistory:
             self.request_cancel(run_id, detached=True)
             raise
 
+    def signed_preview(self, execution_id):
+        with self.db() as db:
+            row = db.execute(
+                """SELECT report FROM runs WHERE state='passed' AND operation='preview'
+                   AND json_extract(report, '$.execution_id')=?
+                   AND json_extract(report, '$.requires_approval')=1 LIMIT 1""",
+                (execution_id,),
+            ).fetchone()
+        return json.loads(row["report"]) if row else None
+
     def query(self, name, args):
+        self.recover()
         if name == "list_runs":
             limit = args.get("limit", 20)
             if set(args) - {"limit"} or type(limit) is not int or not 1 <= limit <= 100:
@@ -193,11 +236,16 @@ class RunHistory:
             with self.db() as db:
                 rows = db.execute(
                     "SELECT id,operation,state,wait_state,created_at,updated_at,reconciled_at,report "
-                    "FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
+                    "FROM runs ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
                 ).fetchall()
             return {"status": "ok", "runs": [self.summary(row) for row in rows]}
         run_id = args.get("run_id")
-        if set(args) != {"run_id"} or not isinstance(run_id, str) or not re.fullmatch("[a-f0-9]{32}", run_id):
+        if (
+            set(args) != {"run_id"}
+            or not isinstance(run_id, str)
+            or not re.fullmatch("[a-f0-9]{32}", run_id)
+        ):
             return failure("invalid_tool_arguments")
         if name == "cancel_run":
             self.request_cancel(run_id)
@@ -217,6 +265,8 @@ class RunHistory:
         report = json.loads(row["report"])
         summary = self.summary(row)
         if name == "get_run":
+            if row["state"] == "unknown" and row["wait_state"] == "disconnected":
+                report.update(status="unknown", errors=[{"code": "worker_result_unknown"}])
             summary["report"] = report
         elif name == "get_run_events":
             summary["tasks"] = report.get("tasks", [])
@@ -231,10 +281,13 @@ class RunHistory:
     @staticmethod
     def summary(row):
         return {
-            "run_id": row["id"], "requested_operation": row["operation"],
+            "run_id": row["id"],
+            "requested_operation": row["operation"],
             "effective_mode": json.loads(row["report"]).get("effective_mode", "unknown"),
-            "execution_state": row["state"], "wait_state": row["wait_state"],
-            "created_at": row["created_at"], "updated_at": row["updated_at"],
+            "execution_state": row["state"],
+            "wait_state": row["wait_state"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
             "requires_reconciliation": row["state"] == "unknown" and row["reconciled_at"] is None,
         }
 

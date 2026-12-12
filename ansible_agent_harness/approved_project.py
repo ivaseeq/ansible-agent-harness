@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 from pathlib import Path
@@ -12,8 +13,8 @@ from uuid import uuid4
 
 from .approval import IMAGE, ApprovalError, operator_file, ssh_host_alias, strict_json
 from .client import docker_command, docker_local
+from .execution import COUNTERS, operation_fields, run_native
 from .fingerprint import source_fingerprint
-from .operator import COUNTERS, run_native
 from .project import project_revision
 
 
@@ -161,7 +162,15 @@ def review_targets(policy, names):
 
 
 def run_snapshot(
-    policy, project, *, preview, native_limit=False, require_all=True, execution_hosts=None
+    policy,
+    project,
+    *,
+    preview,
+    native_limit=False,
+    require_all=True,
+    execution_hosts=None,
+    cancel=lambda: False,
+    progress=None,
 ):
     inputs = policy.inventories
     field = "check_inventory" if preview else "inventory"
@@ -214,59 +223,112 @@ def run_snapshot(
         "source": source_fingerprint(),
     }
     name = "ah-approved-" + uuid4().hex
+    probe = subprocess.run(
+        [*docker_local(), "image", "inspect", policy.image],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=15,
+    )
+    if probe.returncode:
+        return {
+            **operation_fields("preview" if preview else "apply", []),
+            "status": "error",
+            "hosts": {},
+            "tasks": [],
+            "errors": [{"code": "environment_or_inventory_unavailable"}],
+        }
     command = docker_command(policy.image)
     command[command.index("--network=none")] = "--network=" + inputs["network"].decode()
     command[-1:-1] = ["--name", name, "--log-driver=none", "--entrypoint", "python"]
     command += ["-I", "-m", "ansible_agent_harness.approved_project"]
 
+    operation = "preview" if preview else "apply"
+    partial = {**operation_fields(operation, []), "hosts": {}, "tasks": []}
+
+    def validate(report):
+        if report.get("invalid_ssh_login"):
+            raise SSHLoginError("OpenSSH could not preserve a literal SSH login.")
+        raw = report["hosts"]
+        if not isinstance(raw, dict) or set(raw) - permitted:
+            raise ApprovalError("Unexpected SSH host in the worker recap.")
+        for counters in raw.values():
+            if set(counters) != set(COUNTERS) or not all(
+                type(n) is int and 0 <= n < 2**31 for n in counters.values()
+            ):
+                raise ApprovalError("Invalid SSH recap.")
+        if any(task["host"] not in permitted for task in report.get("tasks", [])):
+            raise ApprovalError("Unexpected SSH host in the worker tasks.")
+        return report
+
     async def collect():
+        nonlocal partial
         process = await asyncio.create_subprocess_exec(
-            *command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            *command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            limit=512 * 1024,
         )
+
+        async def signal_cancel():
+            while not cancel():
+                await asyncio.sleep(0.2)
+            # The worker treats closed stdin as a cancellation request.
+            process.stdin.close()
+
+        signal = asyncio.create_task(signal_cancel())
         try:
             async with asyncio.timeout(240):
-                process.stdin.write(json.dumps(payload).encode())
+                process.stdin.write(json.dumps(payload).encode() + b"\n")
                 await process.stdin.drain()
-                process.stdin.close()
-                output = bytearray()
-                while part := await process.stdout.read(16384):
-                    output.extend(part)
-                    if len(output) > 131072:
-                        raise ApprovalError("Worker response exceeded the output limit.")
-                if await process.wait() != 0:
-                    raise ApprovalError("The pinned SSH worker did not complete.")
-                return strict_json(bytes(output))
+                final = None
+                while line := await process.stdout.readline():
+                    frame = strict_json(line)
+                    if "progress" in frame:
+                        partial = validate(frame["progress"])
+                        if progress:
+                            progress(partial)
+                    else:
+                        final = validate(frame["result"])
+                if await process.wait() == 0 and final is not None:
+                    return final
+                raise OSError("The pinned SSH worker did not complete.")
         finally:
+            signal.cancel()
+            process.stdin.close()
             if process.returncode is None:
-                subprocess.run([*docker_local(), "rm", "-f", name], capture_output=True, timeout=15)
-                await process.wait()
+                await asyncio.to_thread(
+                    subprocess.run,
+                    [*docker_local(), "rm", "-f", name],
+                    capture_output=True,
+                    timeout=15,
+                )
+                async with asyncio.timeout(10):
+                    await process.wait()
 
-    report = asyncio.run(collect())
-    if report.get("invalid_ssh_login"):
-        raise SSHLoginError("OpenSSH could not preserve a literal SSH login.")
-    raw = report["hosts"]
-    if not isinstance(raw, dict) or set(raw) - permitted:
-        raise ApprovalError("Unexpected SSH host in the worker recap.")
-    for counters in raw.values():
-        if set(counters) != set(COUNTERS) or not all(
-            type(n) is int and 0 <= n < 2**31 for n in counters.values()
+    if cancel():
+        return {**partial, "status": "canceled", "errors": [{"code": "canceled_before_start"}]}
+    try:
+        report = asyncio.run(collect())
+    except SSHLoginError:
+        raise
+    except (ApprovalError, OSError, TimeoutError, ValueError, subprocess.SubprocessError):
+        return {**partial, "status": "unknown", "errors": [{"code": "worker_result_unknown"}]}
+    if report["status"] == "passed" and report["effective_mode"] != "informational":
+        raw = report["hosts"]
+        if (require_all and raw.keys() != permitted) or any(
+            c["failures"] or c["dark"] for c in raw.values()
         ):
-            raise ApprovalError("Invalid SSH recap.")
-    passed = (
-        report["status"] == "passed"
-        and bool(raw)
-        and (not require_all or raw.keys() == permitted)
-        and all(not (c["failures"] or c["dark"]) for c in raw.values())
-    )
-    return {"status": "passed" if passed else "failed", "hosts": raw}
+            report.update(status="failed", errors=[{"code": "unsuccessful_ssh_hosts"}])
+    return report
 
 
 def worker():
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.readline())
     if data["source"] != source_fingerprint():
         raise ValueError("Stale SSH worker")
     if not all(open_ssh_preserves_login(user) for user in data["logins"]):
-        print(json.dumps({"invalid_ssh_login": True}))
+        print(json.dumps({"result": {"invalid_ssh_login": True}}), flush=True)
         return
     # Runner otherwise injects False before the native SSH plugin builds its argv.
     os.environ["ANSIBLE_HOST_KEY_CHECKING"] = "True"
@@ -290,8 +352,21 @@ def worker():
         args += project["args"]
         if not data.get("native_limit"):
             args += ["--limit", ",".join(project["hosts"])]
-        result = run_native(root, inventory, project["entrypoint"], args, cancel=lambda: False)
-        print(json.dumps({"status": result["status"], "hosts": result["hosts"]}))
+
+        def progress(report):
+            print(json.dumps({"progress": report}), flush=True)
+
+        result = run_native(
+            root,
+            str(inventory),
+            project["entrypoint"],
+            args,
+            cancel=lambda: bool(select.select([sys.stdin], [], [], 0)[0]),
+            requested_operation="preview" if data["preview"] else "apply",
+            timeout=210,
+            progress=progress,
+        )
+        print(json.dumps({"result": result}), flush=True)
 
 
 if __name__ == "__main__":
