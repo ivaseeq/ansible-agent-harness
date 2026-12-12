@@ -9,13 +9,13 @@ from unittest.mock import patch
 from ansible_agent_harness.lab import _PhaseEvents, run_lab
 
 
-def task_event(kind="runner_on_ok", name="copy-1", host="lab"):
+def task_event(kind="runner_on_ok", name="copy-1", host="lab", *, module="ansible.builtin.copy"):
     return {
         "event": kind,
         "event_data": {
             "task": name,
             "host": host,
-            "task_action": "ansible.builtin.copy",
+            "task_action": module,
             "res": {"censored": "secret from Runner"},
         },
         "stdout": "secret from Runner",
@@ -41,8 +41,8 @@ def stats_event(processed=1, ok=1, changed=1, **overrides):
 
 
 class EventTests(unittest.TestCase):
-    def result(self, events, phase="check", status="successful", rc=0):
-        collector = _PhaseEvents(("copy-1",))
+    def result(self, events, phase="check", status="successful", rc=0, *, tasks=("copy-1",)):
+        collector = _PhaseEvents(tasks)
         for event in events:
             self.assertFalse(collector.observe(event))
         result = collector.result(phase, status, rc)
@@ -121,6 +121,35 @@ class EventTests(unittest.TestCase):
         result = self.result([task_event(), stats_event()], rc=2)
         self.assertEqual(result["status"], "failed")
         self.assertIn("runner_failed", result["errors"])
+
+    def test_censored_tasks_require_all_changes_before_repeat_and_zero_on_repeat(self):
+        for modules, partial_count in ((("copy",), 0), (("stat",), 0), (("copy", "stat"), 1)):
+            tasks = [
+                {"name": f"{module}-{index}", "module": f"ansible.builtin.{module}"}
+                for index, module in enumerate(modules, 1)
+            ]
+            events = [task_event(name=task["name"], module=task["module"]) for task in tasks]
+            for phase, changed, passed in (
+                ("check", partial_count, False),
+                ("apply", partial_count, False),
+                ("repeat", 0, True),
+                ("repeat", 1, False),
+            ):
+                with self.subTest(modules=modules, phase=phase, changed=changed):
+                    result = self.result(
+                        [*events, stats_event(ok=len(tasks), changed=changed)],
+                        phase=phase,
+                        tasks=tasks,
+                    )
+                    self.assertEqual(result["status"], "passed" if passed else "failed")
+                    errors = [] if passed else ["unexpected_change_count"]
+                    self.assertEqual(result["errors"], errors)
+                    self.assertEqual(result["rc"], 0)
+                    self.assertEqual(result["hosts"]["lab"]["changed"], changed)
+                    self.assertEqual(len(result["tasks"]), len(tasks))
+                    for task in result["tasks"]:
+                        self.assertEqual(task["status"], "ok")
+                        self.assertIs(task["changed"], False if passed else None)
 
     def test_timeout_and_cancellation_preserve_partial_outcomes(self):
         for status in ("timeout", "canceled"):
