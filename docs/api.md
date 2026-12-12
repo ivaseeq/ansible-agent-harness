@@ -152,13 +152,10 @@ including `shell`, `raw` and `script`, are rejected by the restricted tools.
 | `validate_playbook` | Parses and validates input against installed module documentation and lab restrictions. | `status: valid` and `revision`. |
 | `preview_playbook` | Runs Ansible `--check --diff` and checks that the target directory is empty after the run. Optional `include_diff` defaults to `false`. | One `check` phase with a passing `absent` postcondition. |
 | `apply_playbook` | Runs the validated tasks once on a fresh target and checks the applicable filesystem postconditions. | One `apply` phase with a passing `exact` postcondition. |
-| `test_playbook` | Tests idempotency with check, apply, and a real second run on the same target. | `check`, `apply`, and `repeat` phases. The repeat reports zero changes and checks the applicable postconditions again. |
+| `test_playbook` | Tests idempotency with check, apply, and a real second run on the same target. | `check`, `apply`, and `repeat` phases. The repeat checks the applicable postconditions again. |
 
-The lab requires successful outcomes for every task and counts one change
-per task in `check` and `apply`. It requires zero changes on `repeat`.
-Validation alone can succeed for tasks that later report no change or are
-skipped. For example, a `stat` task that reports no change can fail the
-`check` or `apply` phase's change-count requirement.
+The lab requires a successful outcome for every task. Validation alone can
+succeed for tasks that are later skipped.
 [Phase checks](../ansible_agent_harness/lab.py#L122-L155) ·
 [Phase result tests](../tests/test_lab.py#L52-L124)
 
@@ -192,6 +189,7 @@ An unregistered tool name returns JSON-RPC error `-32602` with the message `Unkn
 | `unknown_environment_profile`, `environment_not_prepared` | List the profiles and prepare one before using it. |
 | `environment_build_failed`, `environment_build_timeout`, `environment_probe_failed`, `environment_version_mismatch`, `environment_unavailable` | Check the local Docker connection, trusted build context, and pinned image inputs. Reconnect and prepare again if a cached image was removed. |
 | `lab_busy` | Wait for the active lab operation to finish and retry. |
+| `unexpected_change_count` | In the restricted lab, `check` and `apply` require one reported change per task, and `repeat` requires zero. A read-only `stat` task reporting `changed=0` fails `check` or `apply` even when Ansible succeeds with `rc=0`. [Synthetic phase test](../tests/test_lab.py#L125-L152) |
 | Run `failed`, phase `failed`, `timeout` or `canceled` | Inspect the phase outcomes and postcondition. A phase can fail on Runner execution, missing or unexpected events, or a mismatch in actual files, bytes, or mode. |
 | `internal_error`, `lab_io` | Check the local launcher and environment. If the error persists, report a sanitized reproduction with the profile or image ID and error code. |
 
