@@ -1,0 +1,6 @@
+---
+- name: Record rendering
+  ansible.builtin.copy:
+    content: "rendered\n"
+    dest: "{{ fixture_dir }}/handler.txt"
+    mode: "0600"

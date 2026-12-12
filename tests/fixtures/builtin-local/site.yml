@@ -1,0 +1,9 @@
+---
+- name: Render a local fixture
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    message_text: Hello from the local fixture
+  roles:
+    - message

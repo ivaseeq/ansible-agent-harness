@@ -1,0 +1,13 @@
+---
+- name: Require the caller's disposable directory
+  ansible.builtin.assert:
+    that:
+      - fixture_dir is defined
+      - fixture_dir is match('^/tmp/harness-fixture-[a-zA-Z0-9]+$')
+
+- name: Render the fixture text
+  ansible.builtin.template:
+    src: message.j2
+    dest: "{{ fixture_dir }}/message.txt"
+    mode: "0600"
+  notify: Record rendering

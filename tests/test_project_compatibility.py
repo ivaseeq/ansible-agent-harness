@@ -1,12 +1,20 @@
 """Exercise project packaging and validation without invoking Ansible."""
 
+import sysconfig
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from jsonschema import Draft202012Validator
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
 from ansible_agent_harness.inventory_runs import read_tree
-from ansible_agent_harness.project import project_revision, run_project
+from ansible_agent_harness.playbook import load_playbook
+from ansible_agent_harness.profiles import load_catalog
+from ansible_agent_harness.project import project_revision, requirements_match, run_project
+from ansible_agent_harness.project_layout import analyze_snapshot
 
 ENTRYPOINT = "playbooks/site.yml"
 PROJECT_FILES = {
@@ -110,3 +118,49 @@ class ProjectCompatibilityTest(unittest.TestCase):
                     )
                 run.assert_not_called()
                 self.assertEqual(result, {"status": "invalid", "errors": [{"code": code}]})
+
+
+class BuiltinLocalTest(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_schema_and_snapshot_only(self):
+        # Discovery only. The execution contract expects a lab host, not localhost.
+        root = Path(__file__).resolve().parents[1]
+        catalog = root / "examples/environments.json"
+        profiles = load_catalog(catalog)
+        files = read_tree(root / "tests/fixtures/builtin-local")
+        entry = "site.yml"
+        documents = {
+            name: load_playbook(body) for name, body in files.items() if name.endswith(".yml")
+        }
+        (play,) = documents[entry]
+        self.assertEqual(documents["requirements.yml"], {"collections": []})
+        self.assertEqual((play["hosts"], play["connection"]), ("localhost", "local"))
+        with TemporaryDirectory() as tmp:
+            params = StdioServerParameters(
+                command=str(Path(sysconfig.get_path("scripts")) / "ansible-harness-stdio"),
+                args=["--catalog", str(catalog), "--history", str(Path(tmp) / "history.db")],
+                env={"HOME": tmp},
+            )
+            async with stdio_client(params) as streams, ClientSession(*streams) as client:
+                await client.initialize()
+                tools = (await client.list_tools()).tools
+                schema = next(tool.inputSchema for tool in tools if tool.name == "run_project")
+
+        included = "roles/message/tasks/render.yml"
+        edited = {**files, included: files[included] + "# revision probe\n"}
+        self.assertNotEqual(project_revision(files, entry), project_revision(edited, entry))
+        validator = Draft202012Validator(schema)
+        for profile in ("compat", "current"):
+            with self.subTest(profile=profile):
+                snapshot = {"files": files, "entrypoint": entry}
+                validator.validate({**snapshot, "profile": profile, "operation": "preview"})
+                info = analyze_snapshot({**snapshot, "stock_profile": profile})
+                self.assertEqual(info["status"], "analyzed")
+                self.assertEqual(info["selection"]["profile"], profile)
+                self.assertTrue(info["layout"]["project_root"]["roles"])
+                self.assertTrue(
+                    requirements_match(files["requirements.yml"], profiles[profile]["collections"])
+                )
+                self.assertEqual(
+                    project_revision(files, entry),
+                    "527b605fd086efbc5b984a8fa27c46378fe33a02d78ca7518606944fd50da88a",
+                )

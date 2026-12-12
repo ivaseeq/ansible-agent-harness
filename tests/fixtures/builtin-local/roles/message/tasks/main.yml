@@ -1,0 +1,3 @@
+---
+- name: Load the rendering tasks
+  ansible.builtin.include_tasks: render.yml
