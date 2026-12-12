@@ -74,6 +74,7 @@ The MCP SDK client connects over stdio. The lab runs file operations with Ansibl
 | Disposable environments, concurrency, and cleanup | Two MCP clients wrote different bytes to the same relative path on independent targets. Docker removed the named container after a process-limit failure. HEAD, the index, and the bytes of 47 tracked or unignored files matched after six interactive operations. | Recovery after forcibly stopping the Docker daemon remains unverified. [Stdio tests](../tests/test_stdio.py) · [Lab records](experiments.md) |
 | MCP errors, failures, cancellation, and retry | End-to-end tests distinguished argument errors from Runner failure. The cancellation notification ended the client wait. The lab returned `lab_busy` while the worker finished. A retry then received a clean target. Fixture markers were absent from the default result and stderr. | Controlled inputs exercise rare Runner events separately. [Stdio tests](../tests/test_stdio.py) · [Runner event tests](../tests/test_lab.py) |
 | Common builtin project on both version pairs | The isolated Linux CLI baseline exercised a role, an included task, a template and a handler with zero changes on repeat. | Real catalog execution on both profiles remains open. [Run evidence and criteria](project-compatibility-0.3.md#native-builtin-project-on-both-version-pairs) |
+| Dot cloud Work image build and launcher discovery | Both profile images were built and exported with a temporary wheelhouse Dockerfile. The installed launcher passed catalog discovery. | Stock image builds, hosted CI and MCP end-to-end execution remain unverified for this revision. [Dot check record](#dot-cloud-work-build-and-discovery) |
 | Measured UX | For preview followed by a one-time write, both paths used two operations and passed all 7 attempts. | The benchmark measures the complete run and verification for ready-to-use YAML. Module discovery and model tokens were outside the measurement. [Method and results](ux-benchmark.md) |
 
 The 26 execution-report and recovery scenarios have test mappings above.
@@ -84,6 +85,30 @@ installed-wheel run on the revision under acceptance is still needed to attach
 current evidence to the 26 scenarios. The previous paired benchmark covers
 the measured local UX criterion for the file fixture.
 [Acceptance specification](spec-agent-ansible-runs.md) · [CI matrix](ci.md)
+
+### Dot cloud Work build and discovery
+
+Dot checked revision `743a4dea0c7457bca125592a6db3b77dfaca9137` on cloud Work
+with Docker 29.9.2. Both stock builds stopped at the pip step with a PyPI TLS
+error. HTTPS to PyPI succeeded from the Work host. The cause of the
+container-side TLS failure remains undetermined.
+
+The experiment used 42 local wheels per profile, verified against the lockfile,
+and a separate temporary `Dockerfile.wheelhouse`. TLS verification stayed
+enabled. The build kept the tracked sources and release Dockerfile intact.
+Both images were built and exported with the following versions.
+[Lockfile](../requirements.lock) · [Stock Dockerfile](../Dockerfile)
+
+| Profile | CPython | Ansible Core | Ansible Runner | Additional collections | UID |
+|---|---|---|---|---|---|
+| `current` | 3.13.18 | 2.20.12 | 2.4.3 | None | 65532 |
+| `compat` | 3.12.16 | 2.19.15 | 2.4.3 | `ansible.posix` 2.1.0 | 65532 |
+
+The installed launcher answered `initialize`, `tools/list` (16 tools), and
+`list_environments`. Both profiles reported `prepared: false`. The check
+stopped at discovery, before any worker launch, environment preparation,
+playbook execution or SSH connection. The experiment removed its temporary
+files and images and left the existing installation intact.
 
 ## Reproduce the local checks
 
