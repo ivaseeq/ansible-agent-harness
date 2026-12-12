@@ -10,36 +10,66 @@ on:
         description: Optional X.Y.Z version from pyproject.toml to build a release candidate
         required: false
         type: string
+      packaging_only:
+        description: Run only the package build and install checks on a non-main branch
+        default: false
+        type: boolean
+      candidate_sha:
+        description: Full commit SHA to check in packaging-only mode
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build-and-test:
-    name: Build and test (Python ${{ matrix.python }})
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_only && 'Package only' || 'Build and test' }} (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - python: '3.12.16'
-            full_suite: false
-          - python: '3.13.18'
-            full_suite: true
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.packaging_only
+            && '[{"python":"3.13.18","full_suite":false}]'
+            || '[{"python":"3.12.16","full_suite":false},{"python":"3.13.18","full_suite":true}]') }}
     env:
       DOCKER_HOST: unix:///var/run/docker.sock
       UV_DEFAULT_INDEX: https://pypi.org/simple
       UV_PYTHON: ${{ matrix.python }}
 
     steps:
+      - name: Validate packaging-only dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.packaging_only || inputs.candidate_sha != '') }}
+        shell: bash
+        env:
+          PACKAGING_ONLY: ${{ inputs.packaging_only }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if [[ "$PACKAGING_ONLY" != true || "$GITHUB_REF" != refs/heads/* || "$GITHUB_REF" == refs/heads/main ||
+                -n "$RELEASE_VERSION" || ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Package-only dispatch requires a non-main branch, a full candidate SHA, and no release version.'
+            exit 1
+          fi
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_only && inputs.candidate_sha || '' }}
+
+      - name: Verify packaging candidate checkout
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_only }}
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$CANDIDATE_SHA" ]]
 
       - name: Validate release candidate version
-        if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && inputs.release_version != '' }}
+        if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && !inputs.packaging_only && inputs.release_version != '' }}
         shell: bash
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
@@ -112,6 +142,7 @@ jobs:
           uv pip check --python "$venv/bin/python"
 
       - name: Build the current lab image
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.packaging_only }}
         shell: bash
         run: |
           tag=ansible-agent-harness:ci
@@ -122,6 +153,7 @@ jobs:
           echo "HARNESS_TEST_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Run installed-wheel stdio checks
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.packaging_only }}
         shell: bash
         env:
           HARNESS_TESTED_PROFILES: ${{ runner.temp }}/tested-profiles.json
@@ -146,6 +178,7 @@ jobs:
           PY
 
       - name: Audit locked Python dependencies against PyPI advisories
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.packaging_only }}
         shell: bash
         run: |
           report="$RUNNER_TEMP/pip-audit-$UV_PYTHON.json"
@@ -168,7 +201,7 @@ jobs:
           jq -r --arg python "$UV_PYTHON" '"Python \($python): audited \(.dependencies | length) packages with no known vulnerabilities."' "$report"
 
       - name: Prepare local release candidate
-        if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && inputs.release_version != '' }}
+        if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && !inputs.packaging_only && inputs.release_version != '' }}
         shell: bash
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
@@ -200,7 +233,7 @@ jobs:
           sha256sum "$work/manifest.json" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Preserve tested release bytes
-        if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && inputs.release_version != '' }}
+        if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && !inputs.packaging_only && inputs.release_version != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-candidate

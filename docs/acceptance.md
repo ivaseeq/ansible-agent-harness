@@ -86,12 +86,20 @@ current evidence to the 26 scenarios. The previous paired benchmark covers
 the measured local UX criterion for the file fixture.
 [Acceptance specification](spec-agent-ansible-runs.md) · [CI matrix](ci.md)
 
+The reported Mac run passed both synthetic release-candidate verifier tests
+on CPython 3.12.16 and 3.13.18. [Verifier tests](../tests/test_release_candidate.py)
+
 ### Dot cloud Work build and discovery
 
 Dot checked revision `743a4dea0c7457bca125592a6db3b77dfaca9137` on cloud Work
 with Docker 29.9.2. Both stock builds stopped at the pip step with a PyPI TLS
-error. HTTPS to PyPI succeeded from the Work host. The cause of the
-container-side TLS failure remains undetermined.
+error. A follow-up used the official amd64 `python:3.13-slim` image at
+`sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7`.
+PyPI returned HTTP 200 from the Work host. Python standard-library HTTPS and
+pip both failed in `docker run` and in a minimal BuildKit `RUN`. Proxy
+variables were present. The container did not inherit the host CA store, and
+Work had no approved way to pass it through. The cause of the TLS failure
+remains undetermined.
 
 The experiment used 42 local wheels per profile, verified against the lockfile,
 and a separate temporary `Dockerfile.wheelhouse`. TLS verification stayed
