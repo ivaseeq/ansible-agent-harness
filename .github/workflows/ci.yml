@@ -11,7 +11,7 @@ on:
         required: false
         type: string
       packaging_only:
-        description: Run only the package build and install checks on a non-main branch
+        description: Check Python packages and both stock lab image builds on a non-main branch
         default: false
         type: boolean
       candidate_sha:
@@ -58,15 +58,29 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_only && inputs.candidate_sha || '' }}
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_only && '0' || '1' }}
 
-      - name: Verify packaging candidate checkout
+      - name: Verify and check out the packaging candidate
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_only }}
         shell: bash
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
-          [[ "$(git rev-parse HEAD)" == "$CANDIDATE_SHA" ]]
+          if [[ "$(git rev-parse --is-shallow-repository)" != false ||
+                "$(git rev-parse HEAD)" != "$GITHUB_SHA" ||
+                "$(git cat-file -t "$CANDIDATE_SHA")" != commit ]]; then
+            echo '::error::Expected a full checkout of the dispatch SHA and a candidate commit.'
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$CANDIDATE_SHA" "$GITHUB_SHA"; then
+            echo '::error::Candidate SHA is outside the dispatched branch history.'
+            exit 1
+          fi
+          if ! git -c core.hooksPath=/dev/null checkout --detach "$CANDIDATE_SHA" ||
+             [[ "$(git rev-parse HEAD)" != "$CANDIDATE_SHA" ]]; then
+            echo '::error::Candidate checkout did not reach the requested SHA.'
+            exit 1
+          fi
 
       - name: Validate release candidate version
         if: ${{ matrix.full_suite && github.event_name == 'workflow_dispatch' && !inputs.packaging_only && inputs.release_version != '' }}
@@ -142,7 +156,6 @@ jobs:
           uv pip check --python "$venv/bin/python"
 
       - name: Build the current lab image
-        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.packaging_only }}
         shell: bash
         run: |
           tag=ansible-agent-harness:ci
@@ -151,6 +164,22 @@ jobs:
           [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
           [[ "$(docker image inspect --format '{{.Config.User}}' "$image")" == '65532:65532' ]]
           echo "HARNESS_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Build the compat lab image and inspect both profiles
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_only }}
+        shell: bash
+        run: |
+          tag=ansible-agent-harness:ci-compat
+          docker build --target compat --tag "$tag" .
+          for ref in "$HARNESS_TEST_IMAGE" "$tag"; do
+            image=$(docker image inspect --format '{{.Id}}' "$ref")
+            if [[ ! "$image" =~ ^sha256:[0-9a-f]{64}$ ||
+                  "$(docker image inspect --format '{{.Config.User}}' "$image")" != '65532:65532' ||
+                  "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" != '["ansible-harness"]' ]]; then
+              echo '::error::Unexpected stock image ID, user or entrypoint.'
+              exit 1
+            fi
+          done
 
       - name: Run installed-wheel stdio checks
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.packaging_only }}

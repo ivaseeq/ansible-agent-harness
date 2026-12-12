@@ -17,6 +17,11 @@ multi-host SSH tests on ephemeral targets. [Hosted installed-wheel run](https://
 
 CI uses `contents: read`, fixes action references to commit SHAs, and disables persisted checkout credentials. It runs with synthetic fixtures and uses temporary build directories. A manual release rehearsal preserves the tested candidate as a private Actions artifact. Check both matrix results when assessing the rehearsal. [Release rehearsal](release.md) · [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use)
 
+The manual `packaging_only` check uses a non-main branch and a full
+`candidate_sha` from that branch's history at dispatch. It builds the Python
+distributions and both stock lab images and checks the image metadata. It
+stops before running a worker or producing release artifacts.
+
 Use a local Docker Unix socket for the local rehearsal. Image preparation can fetch its pinned inputs. The installed stdio tests use disposable local workers and synthetic playbooks, with worker networking disabled. Record the platform reported by Docker alongside each tested image ID. The image-source check below applies to the recorded local Linux arm64 exports. A hosted x86-64 run and an audit of any x86-64 release images are separate evidence. [Laboratory acceptance](acceptance.md) · [Offline image-source check](audit/README.md#recover-and-verify-the-harness-source)
 
 ## Offline package and compatibility checks
