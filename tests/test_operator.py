@@ -14,6 +14,8 @@ from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import McpError
 
+from ansible_agent_harness.client import docker_command
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -41,11 +43,14 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         known = self.root / "known"
         hosts = {}
         self.containers = {}
-        for name in ("one", "two"):
+        worker_dns = (
+            self._testMethodName != "test_native_ssh_preview_apply_partial_cancel_and_retry"
+        )
+        for name in ("one.example.test", "two"):
             path = self.root / name
             path.mkdir()
             command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path / "host"))
-            for role in ("writer", "test.reader"):
+            for role in ("t.dzhaparov", "test.reader+fixture"):
                 key = self.root / f"{name}-{role}"
                 command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
                 (path / (role + ".pub")).write_bytes(key.with_name(key.name + ".pub").read_bytes())
@@ -55,6 +60,8 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 "--detach",
                 "--network",
                 self.name,
+                "--network-alias",
+                name,
                 "--mount",
                 f"type=bind,source={path},destination=/fixture,readonly",
                 image,
@@ -71,7 +78,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             with known.open("a") as stream:
                 stream.write(f"{name} {(path / 'host.pub').read_text()}")
             hosts[name] = {
-                "ansible_host": addr,
+                **({"ansible_host": addr} if name == "two" or not worker_dns else {}),
                 "ansible_python_interpreter": "auto_silent"
                 if fixture == "minimal-python"
                 else "/usr/local/bin/python",
@@ -91,7 +98,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 ),
             }
         self.inventories = {}
-        for role in ("writer", "test.reader"):
+        for role in ("t.dzhaparov", "test.reader+fixture"):
             inventory = self.root / f"{role}.json"
             inventory.write_text(
                 json.dumps(
@@ -135,9 +142,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 "--workspace",
                 str(self.root),
                 "--inventory",
-                str(self.inventories["writer"]),
+                str(self.inventories["t.dzhaparov"]),
                 "--check-inventory",
-                str(self.inventories["test.reader"]),
+                str(self.inventories["test.reader+fixture"]),
             ],
         )
 
@@ -187,10 +194,10 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             },
         ]
         fingerprints = {}
-        for user in ("test.reader", "writer"):
+        for user in ("test.reader+fixture", "t.dzhaparov"):
             fingerprints[user] = [
                 command("ssh-keygen", "-lf", str(self.root / f"{h}-{user}.pub")).split()[1]
-                for h in ("one", "two")
+                for h in ("one.example.test", "two")
             ]
         tasks[:0] = [
             {
@@ -202,13 +209,13 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             {
                 "ansible.builtin.assert": {
                     "that": [
-                        "remote_user.stdout == ('test.reader' if ansible_check_mode else 'writer')",
+                        "remote_user.stdout == ('test.reader+fixture' if ansible_check_mode else 't.dzhaparov')",
                         "lookup('pipe', 'for f in /tmp/credentials/key-*; do ssh-keygen -lf $f | cut -d\" \" -f2; done').split() | difference(reader_ids if ansible_check_mode else writer_ids) | length == 0",
                     ]
                 },
                 "vars": {
-                    "reader_ids": fingerprints["test.reader"],
-                    "writer_ids": fingerprints["writer"],
+                    "reader_ids": fingerprints["test.reader+fixture"],
+                    "writer_ids": fingerprints["t.dzhaparov"],
                 },
             },
         ]
@@ -217,11 +224,13 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             "collections:\n  - name: ansible.posix\n    version: 2.1.0\n"
         )
         inv = self.root / "fleet.ini"
-        native = json.loads(self.inventories["writer"].read_bytes())["managed"]["hosts"]
+        native = json.loads(self.inventories["t.dzhaparov"].read_bytes())["managed"]["hosts"]
         inv.write_text(
             "[web]\n"
             + "".join(
-                f"{h} ansible_host={v['ansible_host']} ansible_python_interpreter=/usr/local/bin/python\n"
+                f"{h} ansible_python_interpreter=/usr/local/bin/python"
+                + (f" ansible_host={v['ansible_host']}" if "ansible_host" in v else "")
+                + "\n"
                 for h, v in native.items()
             )
             + "[fleet:children]\nweb\n[outside]\nother ansible_host=192.0.2.1\n"
@@ -235,7 +244,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 "-m",
                 "0644",
                 "-o",
-                "writer",
+                "t.dzhaparov",
                 "/dev/null",
                 "/managed/fstab",
             )
@@ -245,7 +254,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             "known_hosts": str(self.root / "known"),
             "group": "fleet",
         }
-        for mode, user in [("preview", "test.reader"), ("apply", "writer")]:
+        for mode, user in [("preview", "test.reader+fixture"), ("apply", "t.dzhaparov")]:
             config[mode] = {
                 "user": user,
                 "key": {h: str(self.root / f"{h}-{user}") for h in native},
@@ -306,6 +315,20 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             env = await call("prepare_environment", exact)
             image = env["environment_id"]
             self.assertEqual({k: env[k] for k in exact}, exact)
+            cmd = docker_command(image)
+            cmd[-1:-1] = ["--entrypoint", "python"]
+            command(
+                *cmd,
+                "-I",
+                "-c",
+                "import sys; from ansible_agent_harness.approved_project import open_ssh_preserves_login; "
+                "assert all(open_ssh_preserves_login(user) for user in sys.argv[1:])",
+                "user@example.org",
+                r"DOMAIN\user",
+                "оператор",
+                "a" * 65,
+                "Ops User",
+            )
             preview = {"environment_id": image, "entrypoint": "site.yml", "target": "fleet"}
             step = "preview_inventory_project"
             apply = "apply_inventory_project"
@@ -320,14 +343,13 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("unknown_inventory_target", str(await call(step, preview, success=False)))
             for login in (
                 "",
-                ".user",
                 "-option",
-                "user name",
-                "user@host",
-                "a/b",
                 "x\ny",
-                "a" * 65,
-                "test.reader",
+                'x"y',
+                "x\\",
+                "{{ invalid }}",
+                "%u",
+                "test.reader+fixture",
             ):
                 with self.subTest(apply_login=login):
                     bad = {**config, "apply": {**config["apply"], "user": login}}
@@ -340,7 +362,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             await call(step, {**preview, "hosts": ["other"]}, success=False)
             staged = await call(step, preview)
             self.assertEqual(staged["environment_id"], image)
-            self.assertEqual(set(staged["hosts"]), {"one", "two"})
+            self.assertEqual(set(staged["hosts"]), {"one.example.test", "two"})
             for c in self.containers.values():
                 command("docker", "exec", c, "test", "!", "-e", "/managed/value")
                 command("docker", "exec", c, "test", "!", "-s", "/managed/fstab")
@@ -371,8 +393,10 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             known = self.root / "known"
             original_known = known.read_bytes()
             known.write_bytes(b"")
-            untrusted_host = await call(step, {**preview, "hosts": ["one"]}, success=False)
-            self.assertEqual(untrusted_host["hosts"]["one"]["dark"], 1)
+            untrusted_host = await call(
+                step, {**preview, "hosts": ["one.example.test"]}, success=False
+            )
+            self.assertEqual(untrusted_host["hosts"]["one.example.test"]["dark"], 1)
             known.write_bytes(original_known)
             denied = await call(
                 step,
@@ -394,15 +418,23 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                     **preview,
                     "target": "signed",
                     "files": signed_project,
-                    "args": ["--limit", "one"],
+                    "args": ["--limit", "one.example.test"],
                 },
             )
             self.assertTrue(signed["requires_approval"])
-            self.assertEqual(set(signed["hosts"]), {"one"})
+            self.assertEqual(set(signed["hosts"]), {"one.example.test"})
             rid = signed["request_id"]
             apply_args = {"execution_id": signed["execution_id"]}
             await call(apply, apply_args, success=False)
-            command("docker", "exec", self.containers["one"], "test", "!", "-e", "/managed/signed")
+            command(
+                "docker",
+                "exec",
+                self.containers["one.example.test"],
+                "test",
+                "!",
+                "-e",
+                "/managed/signed",
+            )
             statement = self.root / "approval-statement.json"
             statement.write_bytes(subprocess.check_output([*prefix, "review", rid, "approve"]))
             self.assertEqual(json.loads(statement.read_bytes())["request"]["environment_id"], image)
@@ -420,7 +452,9 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await call(apply, apply_args))["delivery"], "new")
             self.assertEqual((await call(apply, apply_args))["delivery"], "existing")
             self.assertEqual(
-                command("docker", "exec", self.containers["one"], "cat", "/managed/signed"),
+                command(
+                    "docker", "exec", self.containers["one.example.test"], "cat", "/managed/signed"
+                ),
                 "approved",
             )
             command("docker", "exec", self.containers["two"], "test", "!", "-e", "/managed/signed")
@@ -483,10 +517,48 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
 
         cfg, prefix, signer, _ = self.approval_policy("prepared")
         targets = self.root / "target-registry.json"
-        targets.write_text(json.dumps({"managed": {"approval_config": str(cfg)}}))
+        operator_inventory = self.root / "trusted.yml"
+        native = json.loads(self.inventories["t.dzhaparov"].read_bytes())["managed"]["hosts"]
+        operator_inventory.write_text(
+            json.dumps(
+                {
+                    "managed": {
+                        "hosts": {
+                            alias: {
+                                k: data[k]
+                                for k in ("ansible_host", "ansible_python_interpreter")
+                                if k in data
+                            }
+                            for alias, data in native.items()
+                        }
+                    }
+                }
+            )
+        )
+        trusted = {
+            "inventory": str(operator_inventory),
+            "group": "managed",
+            "network": self.network,
+            "known_hosts": str(self.root / "known"),
+        }
+        for mode, login in (("preview", "test.reader+fixture"), ("apply", "t.dzhaparov")):
+            trusted[mode] = {
+                "user": login,
+                "key": {alias: str(self.root / f"{alias}-{login}") for alias in native},
+            }
+        targets.write_text(
+            json.dumps({"managed": {"approval_config": str(cfg)}, "trusted": trusted})
+        )
+        if catalog_path := os.environ.get("HARNESS_TEST_SSH_CATALOG"):
+            catalog = Path(catalog_path)
+        else:
+            catalog = self.root / "managed-catalog.json"
+            profile = json.loads((ROOT / "examples/environments.json").read_bytes())["current"]
+            profile.update(context=str(ROOT), target="current-ssh")
+            catalog.write_text(json.dumps({"selected": profile}))
         params = StdioServerParameters(
             command=self.params.command,
-            args=["--catalog", str(ROOT / "examples/environments.json"), "--targets", str(targets)],
+            args=["--catalog", str(catalog), "--targets", str(targets)],
             env={
                 k: os.environ[k]
                 for k in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
@@ -559,11 +631,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
 
             env = await call(
                 "prepare_environment",
-                {
-                    "python": "3.13.17",
-                    "ansible_core": "2.20.11",
-                    "collections": {"ansible.posix": "2.1.0"},
-                },
+                {"profile": "selected"},
             )
 
             async def preview(files, args=None, ok=True):
@@ -598,7 +666,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                     "apply_inventory_project", {"execution_id": staged["execution_id"]}, ok=ok
                 )
 
-            root = "/home/writer/.ansible-harness-venvs/integration"
+            root = "/home/t.dzhaparov/.ansible-harness-venvs/integration"
 
             def remote(c, *args):
                 return command("docker", "exec", c, *args)
@@ -612,22 +680,22 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 "apply_inventory_project", {"execution_id": initial["execution_id"]}, ok=False
             )
             for c in self.containers.values():
-                for user in ("writer", "test.reader"):
+                for user in ("t.dzhaparov", "test.reader+fixture"):
                     remote(c, "test", "!", "-e", f"/home/{user}/.ansible-harness-venvs")
             applied = await authorize_apply(initial)
             self.assertTrue(all(v["changed"] == 2 for v in applied["hosts"].values()))
             generations = {}
             for h, c in self.containers.items():
                 data = actual(c)
-                self.assertEqual(data["uid"], int(remote(c, "id", "-u", "writer")))
-                self.assertEqual(data["home"], "/home/writer")
+                self.assertEqual(data["uid"], int(remote(c, "id", "-u", "t.dzhaparov")))
+                self.assertEqual(data["home"], "/home/t.dzhaparov")
                 self.assertEqual(data["version"], "1.17.0")
                 self.assertTrue(data["base"].startswith("/usr/bin/python3"), data)
                 self.assertTrue(data["library"].startswith(root + "/env-"), data)
                 generations[h] = remote(c, "readlink", root + "/current")
                 self.assertEqual(data["executable"], root + "/" + generations[h] + "/bin/python")
                 self.assertEqual(
-                    remote(c, "stat", "-c", "%U", root + "/" + generations[h]), "writer"
+                    remote(c, "stat", "-c", "%U", root + "/" + generations[h]), "t.dzhaparov"
                 )
                 remote(
                     c,
@@ -659,28 +727,30 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 observations[h] = actual(c)
                 self.assertEqual(observations[h]["version"], "1.16.0")
                 self.assertNotEqual(remote(c, "readlink", root + "/current"), generations[h])
-                remote(c, "test", "!", "-e", "/home/test.reader/.ansible-harness-venvs")
+                remote(c, "test", "!", "-e", "/home/test.reader+fixture/.ansible-harness-venvs")
             alt_play = {
                 **play,
                 "vars": {**play["vars"], "harness_venv_project": "other-project"},
                 "tasks": [],
             }
             alt = await authorize_apply(
-                await preview({**files, "site.yml": json.dumps([alt_play])}, ["--limit", "one"])
+                await preview(
+                    {**files, "site.yml": json.dumps([alt_play])}, ["--limit", "one.example.test"]
+                )
             )
-            self.assertEqual(set(alt["hosts"]), {"one"})
+            self.assertEqual(set(alt["hosts"]), {"one.example.test"})
             remote(
-                self.containers["one"],
+                self.containers["one.example.test"],
                 "test",
                 "-x",
-                "/home/writer/.ansible-harness-venvs/other-project/current/bin/python",
+                "/home/t.dzhaparov/.ansible-harness-venvs/other-project/current/bin/python",
             )
             remote(
                 self.containers["two"],
                 "test",
                 "!",
                 "-e",
-                "/home/writer/.ansible-harness-venvs/other-project",
+                "/home/t.dzhaparov/.ansible-harness-venvs/other-project",
             )
             for h, c in self.containers.items():
                 self.assertEqual(actual(c), observations[h])
@@ -691,6 +761,33 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                 ),
             }
             await preview(bad, ok=False)
+            trusted_project = {
+                **play,
+                "vars": {**play["vars"], "harness_venv_project": "trusted-project"},
+            }
+            trusted_preview = await call(
+                "preview_inventory_project",
+                {
+                    "target": "trusted",
+                    "environment_id": env["environment_id"],
+                    "entrypoint": "site.yml",
+                    "files": {**files, "site.yml": json.dumps([trusted_project])},
+                },
+            )
+            for c in self.containers.values():
+                remote(
+                    c, "test", "!", "-e", "/home/t.dzhaparov/.ansible-harness-venvs/trusted-project"
+                )
+            trusted_args = {"execution_id": trusted_preview["execution_id"]}
+            trusted_apply = await call("apply_inventory_project", trusted_args)
+            trusted_repeat = await call("apply_inventory_project", trusted_args)
+            for h, c in self.containers.items():
+                self.assertEqual(trusted_apply["hosts"][h]["changed"], 2)
+                self.assertEqual(trusted_repeat["hosts"][h]["changed"], 0)
+                self.assertEqual(actual(c)["uid"], int(remote(c, "id", "-u", "t.dzhaparov")))
+                self.assertEqual(actual(c)["home"], "/home/t.dzhaparov")
+                self.assertIn("/trusted-project/env-", actual(c)["executable"])
+                self.assertEqual(actual(c)["version"], "1.16.0")
             if output := os.environ.get("HARNESS_MANAGED_PYTHON_RECEIPT"):
                 command(
                     "docker",
@@ -709,6 +806,10 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                             failed=failed,
                             updated=updated,
                             hosts=observations,
+                            trusted_preview=trusted_preview,
+                            trusted_apply=trusted_apply,
+                            trusted_repeat=trusted_repeat,
+                            trusted_hosts={h: actual(c) for h, c in self.containers.items()},
                         ),
                         indent=2,
                     )
@@ -725,15 +826,18 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
 
             preview = await run(preview=True)
             self.assertEqual(preview["status"], "passed", preview)
-            self.assertEqual(set(preview["hosts"]), {"one", "two"})
-            self.assertEqual({item["host"] for item in preview["tasks"]}, {"one", "two"})
+            self.assertEqual(set(preview["hosts"]), {"one.example.test", "two"})
+            self.assertEqual(
+                {item["host"] for item in preview["tasks"]}, {"one.example.test", "two"}
+            )
             none = await run(args=["--limit", "absent"])
             self.assertEqual(none["status"], "failed")
             listed = await run(args=["--list-hosts"])
             self.assertEqual(listed["status"], "passed")
             applied = await run()
             self.assertEqual(
-                {h: v["changed"] for h, v in applied["hosts"].items()}, {"one": 1, "two": 1}
+                {h: v["changed"] for h, v in applied["hosts"].items()},
+                {"one.example.test": 1, "two": 1},
             )
             again = await run()
             self.assertEqual([h["changed"] for h in again["hosts"].values()], [0, 0])
@@ -788,17 +892,17 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             self.play.write_bytes(saved)
             deadline = time.monotonic() + 15
             while True:
-                result = await run(args=["--limit", "one"])
+                result = await run(args=["--limit", "one.example.test"])
                 if result["status"] != "error" or time.monotonic() > deadline:
                     break
                 await asyncio.sleep(0.2)
             self.assertEqual(result["status"], "passed", result)
-            self.assertEqual(set(result["hosts"]), {"one"})
+            self.assertEqual(set(result["hosts"]), {"one.example.test"})
             command("docker", "stop", "-t", "1", self.containers["two"])
             partial = await run()
             self.assertEqual(partial["status"], "failed")
             self.assertEqual(partial["hosts"]["two"]["dark"], 1)
-            self.assertEqual(partial["hosts"]["one"]["ok"], 1)
+            self.assertEqual(partial["hosts"]["one.example.test"]["ok"], 1)
 
     def approval_policy(self, image):
         approval = str(Path(sysconfig.get_path("scripts")) / "ansible-harness-approval")
@@ -807,7 +911,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         state = self.root / "state"
         state.mkdir(mode=0o700)
         snapshot = self.root / "snapshot.json"
-        snapshot.write_text(json.dumps({"group": "managed", "hosts": ["one", "two"]}))
+        snapshot.write_text(json.dumps({"group": "managed", "hosts": ["one.example.test", "two"]}))
         cfg = self.root / "approval.json"
         cfg.write_text(
             json.dumps(
@@ -821,8 +925,8 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
                         "image": image,
                         "network": self.network,
                         "known_hosts": str(self.root / "known"),
-                        "inventory": str(self.inventories["writer"]),
-                        "check_inventory": str(self.inventories["test.reader"]),
+                        "inventory": str(self.inventories["t.dzhaparov"]),
+                        "check_inventory": str(self.inventories["test.reader+fixture"]),
                     },
                 }
             )
@@ -838,7 +942,7 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         protected_paths = [
             str(signer),
             str(state),
-            str(self.root / "one-writer"),
+            str(self.root / "one.example.test-t.dzhaparov"),
             "/var/run/docker.sock",
         ]
         plays[0]["pre_tasks"] = [
@@ -859,9 +963,19 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
             "entrypoint": "site.yml",
             "files": {"site.yml": json.dumps(plays)},
             "args": ["--force-handlers"],
-            "hosts": ["one"],
+            "hosts": ["one.example.test"],
         }
         request.write_text(json.dumps(project))
+        apply_inventory = self.inventories["t.dzhaparov"]
+        saved = apply_inventory.read_bytes()
+        invalid = json.loads(saved)
+        for login in ("test.reader+fixture", "{{ inventory_hostname }}", "%u"):
+            with self.subTest(invalid_apply_login=login):
+                invalid["managed"]["vars"]["ansible_user"] = login
+                apply_inventory.write_text(json.dumps(invalid))
+                with self.assertRaises(subprocess.CalledProcessError):
+                    command(*prefix, "stage", str(request))
+        apply_inventory.write_bytes(saved)
         rid = json.loads(command(*prefix, "stage", str(request)))["request_id"]
         with self.assertRaises(subprocess.CalledProcessError):
             command(*prefix, "execute", rid)
@@ -869,8 +983,12 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         statement.write_text(command(*prefix, "review", rid, "approve") + "\n")
         signed = json.loads(statement.read_text())["request"]
         self.assertEqual(signed["project"], project)
-        self.assertEqual(signed["selected_endpoints"]["one"]["apply_user"], "writer")
-        self.assertEqual(signed["selected_endpoints"]["one"]["preview_user"], "test.reader")
+        self.assertEqual(
+            signed["selected_endpoints"]["one.example.test"]["apply_user"], "t.dzhaparov"
+        )
+        self.assertEqual(
+            signed["selected_endpoints"]["one.example.test"]["preview_user"], "test.reader+fixture"
+        )
         command(
             "ssh-keygen",
             "-Y",
@@ -894,14 +1012,14 @@ class OperatorSSHTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             command(*prefix, "execute", rid)
         cfg.write_bytes(original)
-        data = self.inventories["writer"].read_bytes()
-        self.inventories["writer"].write_bytes(data + b" ")
+        data = self.inventories["t.dzhaparov"].read_bytes()
+        self.inventories["t.dzhaparov"].write_bytes(data + b" ")
         with self.assertRaises(subprocess.CalledProcessError):
             command(*prefix, "execute", rid)
-        self.inventories["writer"].write_bytes(data)
+        self.inventories["t.dzhaparov"].write_bytes(data)
         first = json.loads(command(*prefix, "execute", rid))
         self.assertEqual(first["status"], "passed", first)
-        self.assertEqual(first["hosts"]["one"]["changed"], 1)
+        self.assertEqual(first["hosts"]["one.example.test"]["changed"], 1)
         self.assertEqual(
             json.loads(command(*prefix, "execute", rid)), {**first, "delivery": "existing"}
         )

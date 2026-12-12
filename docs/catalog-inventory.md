@@ -38,6 +38,12 @@ web01 ansible_host=10.0.1.10
 web02 ansible_host=10.0.1.11
 ```
 
+Use the Ansible inventory name, including a fully qualified name such as `web01.example.org`, in `--limit`, per-host key maps and `known_hosts`. Inventory names used in this SSH path must be literal host names without Ansible pattern operators or SSH option separators.
+
+The target registry passes the operator's login string as `ansible_user`. The selected controller checks that OpenSSH preserves the exact string in Ansible's native `User` option. Account names such as `user@example.org` and `DOMAIN\user` can pass this check. The SSH server and its account backend determine which names can authenticate. Supply an actual login as a JSON string, with backslashes escaped for JSON. Control characters, Ansible template delimiters and values that OpenSSH rejects or rewrites are configuration errors.
+
+Both pinned Ansible Core versions pass a single `User` option to OpenSSH. The worker uses the same option with `ssh -G` and compares the resulting value byte for byte before starting the playbook. This uses the selected SSH client's parser and requires no connection. OpenSSH can expand tokens in `User`, so the comparison also catches a change to the configured name. [Ansible Core 2.20.12](https://github.com/ansible/ansible/blob/v2.20.12/lib/ansible/plugins/connection/ssh.py#L859-L865) · [Ansible Core 2.19.15](https://github.com/ansible/ansible/blob/v2.19.15/lib/ansible/plugins/connection/ssh.py#L864-L870) · [OpenSSH client manual](https://man.openbsd.org/ssh.1)
+
 Supply verified host keys in `known_hosts` under the inventory aliases, such as `web01 ssh-ed25519 ...`. Use absolute paths to operator-owned files and private keys with mode 0600. For per-host keys, use a `key` mapping from host alias to path. Configure distinct users and SSH identities for preview and apply. Set the reader's OS permissions to deny writes to managed resources and allow Ansible transport temporary files.
 
 The selected image evaluates the inventory with its own `ansible-inventory`. The worker receives the selected group membership and variables, the applicable SSH identities and known hosts. Keep passwords, credentials and signing material outside the project and inventory variables. No host home, SSH agent, Docker socket or workspace mount is passed to the worker. Playbooks and plugins are trusted code with the network and account rights the operator grants. Inventory groups and Ansible check mode alone cannot constrain arbitrary code.
