@@ -9,7 +9,7 @@ the owner's signed decision before promotion. [CI checks](ci.md)
 1. Update the version in [`pyproject.toml`](../pyproject.toml). Both MCP modes read their advertised version from the installed Harness distribution. Prepare the version's entries in the [changelog](../CHANGELOG.md). Record any changes to the documented interface or pinned environments.
 2. Run the [local CI checks](ci.md) on the candidate revision. GitHub Actions also has a manual dispatch where enabled. Select the candidate ref and enter its `release_version` as `X.Y.Z`, matching the package version without a `v` prefix.
 3. Check that both Python jobs pass. The matrix checks installed-wheel stdio and the PEP 639 license metadata and file in the sdist and wheel. The primary job runs the full suite, including fixed-image E2E and catalog tests that prepare both profiles and exercise discovery, preview and trial writes. It also prepares the candidate during a manual rehearsal. Record the source revision, check results, image identities and platforms, and archive SHA-256 checksums. The local CI commands print the archive hashes and `current` identity before cleanup. For a local image rehearsal, also build `compat` with `docker build --target compat --tag ansible-agent-harness:ci-compat-local .` and inspect its identity with the same format as `current`. A GitHub-hosted runner discards its build products when it exits. [GitHub CI workflow](../.github/workflows/ci.yml) · [PEP 639](https://peps.python.org/pep-0639/)
-4. Rebuild from the approved, versioned source and apply the publication checks to the exact artifacts intended for distribution. [PyPA packaging flow](https://packaging.python.org/en/latest/flow/) · [OpenSSF build and release controls](https://baseline.openssf.org/versions/2026-08-28#build-and-release)
+4. Review and [promote](#promoting-a-tested-candidate) the exact artifacts from the successful CI run. Publish only the bytes whose SHA-256 digests match the approved manifest. Treat each new version or rebuild as a separate candidate, even from the same commit. Repeat the full checks and obtain fresh approval before promotion. [PyPA packaging flow](https://packaging.python.org/en/latest/flow/) · [OpenSSF build and release controls](https://baseline.openssf.org/versions/2026-08-28#build-and-release)
 
 ## Review the publication inputs
 
@@ -34,7 +34,7 @@ Block promotion until all three checks pass for the same candidate revision.
   `environment_info.source_fingerprint` for every candidate worker image.
   A missing or unequal fingerprint fails even when versions match. Record the
   matching fingerprint alongside the Git revision, archive hashes and image
-  digests. Rebuild mismatched components from that revision and recheck them.
+  digests. If fingerprints differ, reject the candidate and restart at step 2.
 
 ### Review the worker images
 
