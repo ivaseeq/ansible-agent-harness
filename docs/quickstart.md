@@ -1,8 +1,33 @@
 # Quickstart
 
-Run these commands from an authorized checkout with [uv 0.13.13](https://github.com/astral-sh/uv/releases/tag/0.13.13) for the operator launcher. The optional container lab also needs a local Docker Engine with Linux containers, BuildKit and a Unix socket. The dependency install and image build need access to the package and base-image sources. Lab runs use containers with networking disabled.
+## Install from a release
+
+Verify the wheel and source archive against the same approved manifest.
+Unpack the source archive and run these commands from its root. Use a new
+virtual environment and set `WHEEL` to the absolute path of the verified wheel.
+The first install needs access to PyPI or a populated uv cache.
+
+```sh
+uv venv --python 3.13.18 .venv
+uv pip install --python .venv/bin/python --default-index https://pypi.org/simple \
+  --require-hashes --only-binary=:all: -r requirements.lock
+uv pip install --offline --python .venv/bin/python --no-deps "$WHEEL"
+uv pip check --python .venv/bin/python
+.venv/bin/python -I -c 'from importlib.metadata import version; print(version("ansible-agent-harness"))'
+```
+
+Check the printed version against the manifest. The launcher is
+`.venv/bin/ansible-harness-stdio`. Keep the previous environment and its
+matching lab images until you have verified the new one. For an upgrade,
+repeat the installation in a separate directory. To roll back, return to
+the previous launcher path and matching images. If the old environment
+is gone, recreate it from its own verified wheel and lock file.
+This restores the software only. Reconcile any unfinished runs before
+switching versions and never retry an uncertain operation automatically.
 
 ## Install the stdio launcher
+
+Run these commands from an authorized checkout with [uv 0.13.13](https://github.com/astral-sh/uv/releases/tag/0.13.13) for the operator launcher. The optional container lab also needs a local Docker Engine with Linux containers, BuildKit and a Unix socket. The dependency install and image build need access to the package and base-image sources. Lab runs use containers with networking disabled.
 
 ```sh
 uv venv --python 3.13.18 .venv

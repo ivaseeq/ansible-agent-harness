@@ -1,5 +1,6 @@
 # Public source-archive documentation and static examples.
 include SECURITY.md
+include requirements.lock
 include docs/api.md
 include docs/approval.md
 include docs/catalog-inventory.md

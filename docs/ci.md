@@ -19,6 +19,21 @@ CI uses `contents: read`, fixes action references to commit SHAs, and disables p
 
 Use a local Docker Unix socket for the local rehearsal. Image preparation can fetch its pinned inputs. The installed stdio tests use disposable local workers and synthetic playbooks, with worker networking disabled. Record the platform reported by Docker alongside each tested image ID. The image-source check below applies to the recorded local Linux arm64 exports. A hosted x86-64 run and an audit of any x86-64 release images are separate evidence. [Laboratory acceptance](acceptance.md) · [Offline image-source check](audit/README.md#recover-and-verify-the-harness-source)
 
+## Offline package and compatibility checks
+
+Use a clean checkout at the candidate commit in an isolated job with no
+network, credentials or Docker socket. Provide Bash, Git, tar, uv, both
+interpreters and cached wheels matching `requirements.lock` for the platform.
+The [offline check](../ci/check_offline.sh) builds from committed files,
+installs the wheel and tests synthetic project snapshots, dependency
+diagnostics and release metadata outside the source directory. It does
+not start the launcher or exercise Ansible execution.
+
+```sh
+TEST_PYTHON=3.12.16 bash ci/check_offline.sh &&
+TEST_PYTHON=3.13.18 bash ci/check_offline.sh
+```
+
 ## Reproduce the build and tests locally
 
 Run from the repository root with uv 0.13.13, local Docker and BuildKit, and `/usr/bin/ssh-keygen` for the full suite. Run the block with its default CPython 3.13.18 for the full suite. Set `TEST_PYTHON=3.12.16` before running the block to check the second matrix entry. Docker image tags and build cache can persist locally.
@@ -27,8 +42,8 @@ Run from the repository root with uv 0.13.13, local Docker and BuildKit, and `/u
 (
   set -eu
   export UV_DEFAULT_INDEX=https://pypi.org/simple
-  uvx --python 3.13.18 --no-build ruff@0.17.6 format --check harness tests
-  uvx --python 3.13.18 --no-build ruff@0.17.6 check harness tests
+  uvx --python 3.13.18 --no-build ruff@0.17.6 format --check ansible_agent_harness ci tests
+  uvx --python 3.13.18 --no-build ruff@0.17.6 check ansible_agent_harness ci tests
 
   repo="$PWD"
   python_version=${TEST_PYTHON:-3.13.18}
