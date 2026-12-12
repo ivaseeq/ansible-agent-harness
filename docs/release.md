@@ -17,6 +17,25 @@ the owner's signed decision before promotion. [CI checks](ci.md)
 - Scan all refs and history intended for exposure, including the candidate tree. Review unexpected files and metadata in the exact sdist and wheel, and in the actual image config and distributed layers for each selected platform. Include any SBOM, source bundle, and release attachment in this review. A local scan covers what was inspected. GitHub's scanning features have their own repository and plan requirements. If the review finds a live credential, revoke or rotate it before release and resolve where it appeared. [GitHub secret scanning](https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning) · [Gitleaks](https://github.com/gitleaks/gitleaks/tree/v8.30.1)
 - Complete the licensing review for each selected artifact and record the source revision and hashes or digests that the review covers. [Third-party notices and distribution review](third-party-notices.md)
 
+### Check the package and its documentation
+
+Block promotion until all three checks pass for the same candidate revision.
+
+- **Help and examples.** Read the README from the wheel and sdist metadata
+  outside the checkout. Verify that recipients can follow each documentation
+  link and obtain each referenced example, including the API error guide and
+  analyzer examples. Use bundled files or accessible, revision-specific links.
+  A link that works only in the checkout or depends on a future tag fails.
+- **Version.** Match the intended release version against `pyproject.toml`,
+  the changelog, both archives’ metadata and the installed launcher's MCP
+  version. Reject a version already published with different contents.
+- **Worker compatibility.** Compare the installed wheel's
+  [source fingerprint](../ansible_agent_harness/fingerprint.py) with
+  `environment_info.source_fingerprint` for every candidate worker image.
+  A missing or unequal fingerprint fails even when versions match. Record the
+  matching fingerprint alongside the Git revision, archive hashes and image
+  digests. Rebuild mismatched components from that revision and recheck them.
+
 ### Review the worker images
 
 1. Select the exact profile, OCI platform manifest and digest for each image to be distributed. Inventory all conveyed layers and any attached attestations, including files hidden by later layers. Record the base image and its platform digest. Publish an SBOM for each selected platform as part of an authorized release. [CNCF container image guidance](https://github.com/cncf/foundation/blob/main/policies-guidance/container-image-guidance.md)
