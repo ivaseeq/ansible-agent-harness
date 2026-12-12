@@ -21,8 +21,13 @@ EGG_INFO_FILES = (
 )
 
 
-def check_license(archive_name, metadata, license_contents, source_license):
+def check_metadata(archive_name, metadata, license_contents, source_license):
     headers = BytesParser().parsebytes(metadata)
+    description = headers.get_payload(decode=True).decode("utf-8")
+    if description.strip() != (SOURCE / "docs/package.md").read_text(encoding="utf-8").strip():
+        raise SystemExit(f"{archive_name}: package description differs from docs/package.md")
+    if any(local_links(description)):
+        raise SystemExit(f"{archive_name}: relative links cannot resolve in package metadata")
     if headers.get_all("License-Expression") != ["GPL-3.0-or-later"]:
         raise SystemExit(f"{archive_name}: expected License-Expression: GPL-3.0-or-later")
     if "LICENSE" not in (headers.get_all("License-File") or []):
@@ -105,7 +110,7 @@ def check_sdist(sdist, package_files, source_license):
     for name in sorted(tracked):
         if files[name] != (SOURCE / name).read_bytes():
             raise SystemExit(f"{sdist.name}: packaged file differs: {name}")
-    check_license(sdist.name, files["PKG-INFO"], files["LICENSE"], source_license)
+    check_metadata(sdist.name, files["PKG-INFO"], files["LICENSE"], source_license)
     docs = {"README.md"} | {name for name in public if name.endswith(".md")}
     links = check_doc_links(files, docs)
     print(
@@ -122,7 +127,7 @@ def check_wheel(wheel, role_files, source_license):
             raise SystemExit(f"{wheel.name}: unexpected documentation, examples or tests")
         (metadata,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
         license_path = metadata.removesuffix("METADATA") + "licenses/LICENSE"
-        check_license(
+        check_metadata(
             wheel.name, archive.read(metadata), archive.read(license_path), source_license
         )
     print(f"GPL-3.0-or-later metadata, LICENSE and role verified in {wheel.name}.")

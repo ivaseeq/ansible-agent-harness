@@ -4,6 +4,7 @@ include docs/api.md
 include docs/approval.md
 include docs/catalog-inventory.md
 include docs/managed-python.md
+include docs/package.md
 include docs/project-layout-analysis.md
 include docs/quickstart.md
 include docs/requirements-analysis.md

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ansible-agent-harness"
 version = "0.2.0"
 description = "Disposable Ansible lab for file configuration tasks over MCP"
-readme = "README.md"
+readme = "docs/package.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.14"
