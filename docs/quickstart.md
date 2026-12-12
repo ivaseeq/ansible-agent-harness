@@ -136,7 +136,10 @@ through Ansible's normal plugin loader. Roles and plugins execute as code in
 the disposable controller. Supply projects from sources you trust.
 
 Use the [offline requirements analyzer](requirements-analysis.md) to inspect a
-Galaxy manifest before preparing the catalog environment.
+Galaxy manifest before preparing the catalog environment. Use the
+[offline layout analyzer](project-layout-analysis.md) to inspect which
+configuration files the snapshot contains and explain stock configuration
+selection.
 
 To select by version, call `prepare_environment` with the requested runtime
 and exact collection versions. For example, pass

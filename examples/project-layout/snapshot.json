@@ -1,0 +1,12 @@
+{
+  "stock_profile": "compat",
+  "entrypoint": "playbooks/site.yml",
+  "files": {
+    "ansible.cfg": "[defaults]\nroles_path = vendor/roles:../shared/roles\ncollections_path = /opt/example-collections\ninventory = inventory/fixtures.ini\n",
+    "playbooks/site.yml": "- hosts: lab\n  gather_facts: false\n  tasks: []\n",
+    "playbooks/ansible.cfg": "[defaults]\ninventory = {{CWD}}/fixture.ini\n",
+    "playbooks/roles/sample/tasks/main.yml": "[]\n",
+    "playbooks/group_vars/all.yml": "{}\n",
+    "inventory/fixtures.ini": "# Placeholder only\n"
+  }
+}
