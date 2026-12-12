@@ -20,6 +20,43 @@ Ansible Core loads roles, resolves files and variables, renders templates, and s
 - Native `ansible-playbook -i inventory.ini --syntax-check playbooks/site.yml` passed on both pinned pairs in a temporary project from the same synthetic fixture. The process used a synthetic local inventory, isolated configuration and search paths, and a network-denied sandbox. Both versions returned a missing-role error after removing the vendored dependency. The check covers playbook and static role loading. Template rendering, handler notifications, variable evaluation, dependency execution order, Galaxy resolution, and actual module execution remain unverified by this check.
 - Coverage from existing execution tests comes from reading their assertions at the baseline revision. In particular, the existing example's `current` profile case expects `collection_version_mismatch` because that profile lacks the example's collection. Successful execution of that example on Core 2.20.12 remains unverified. [Existing comparison and mismatch assertions](../tests/test_profiles.py#L283-L303)
 
+## Native builtin project on both version pairs
+
+Dot's isolated Linux run used the [localhost fixture](../tests/fixtures/builtin-local/site.yml)
+from commit `9dfdcacc01a9d3f4b695a313a6019bc18555dbbc`. The SHA-256 of the
+fixture, lock and catalog archive was
+`a26afc9d48a07346db9c8fcb3678b3cb6e2455abff2fc45dd24f786b2163078b`.
+Both environments used hash-checked locked dependencies and a dedicated
+`ansible_remote_tmp` inside the sandbox.
+
+| CPython / Ansible Core | Check | Apply | Repeat |
+| --- | --- | --- | --- |
+| 3.12.16 / 2.19.15 | `changed=2`, no output files | `ok=4 changed=2 failed=0` | `ok=3 changed=0 failed=0` |
+| 3.13.18 / 2.20.12 | `changed=2`, no output files | `ok=4 changed=2 failed=0` | `ok=3 changed=0 failed=0` |
+
+Direct `ansible-playbook` selected only `localhost` with a local connection.
+Apply exercised `include_tasks`, rendered `message.txt` and notified the
+handler that wrote `handler.txt`. Both files had the expected bytes and
+mode `0600`. The handler did not run on the unchanged repeat. The runner
+removed the temporary files.
+
+This closes the native baseline for this root-level builtin project on both
+version pairs. The installed MCP discovery and archive checks have separate
+coverage. The catalog contract tests verify the generated `lab` inventory,
+preview arguments and rejection of unexpected host reports using a fake
+backend. [Offline checks](ci.md#offline-package-and-compatibility-checks) ·
+[Contract tests](../tests/test_project_compatibility.py)
+
+The catalog end-to-end criterion remains open on this revision. Run the
+equivalent builtin fixture through the installed MCP client and the actual
+disposable `lab` profile on both pins. Verify check leaves both files absent,
+apply renders the expected bytes and mode and triggers the handler, and
+repeat changes zero tasks without another handler invocation. Keep the
+existing incompatible collection pin case as an independent negative test.
+This evidence covers one variable set and one notification. Nested playbook
+execution, overrides, missing-template diagnostics and handler coalescing
+remain separate matrix cases.
+
 [roles-219]: https://docs.ansible.com/projects/ansible-core/2.19/playbook_guide/playbooks_reuse_roles.html
 [roles-220]: https://docs.ansible.com/projects/ansible-core/2.20/playbook_guide/playbooks_reuse_roles.html
 [paths-219]: https://docs.ansible.com/projects/ansible-core/2.19/playbook_guide/playbook_pathing.html

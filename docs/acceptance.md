@@ -73,7 +73,17 @@ The MCP SDK client connects over stdio. The lab runs file operations with Ansibl
 | Native Ansible formats and tools | Runner performed preview, apply, and repeat on a disposable target. The local `ansible-doc` provided the index and module documentation used by discovery. | Stdio coverage includes discovery, documentation, standard YAML, `--check --diff`, and file postconditions. [Lab records](experiments.md) · [Discovery tests](../tests/test_discovery.py) · [Profile tests](../tests/test_profiles.py) |
 | Disposable environments, concurrency, and cleanup | Two MCP clients wrote different bytes to the same relative path on independent targets. Docker removed the named container after a process-limit failure. HEAD, the index, and the bytes of 47 tracked or unignored files matched after six interactive operations. | Recovery after forcibly stopping the Docker daemon remains unverified. [Stdio tests](../tests/test_stdio.py) · [Lab records](experiments.md) |
 | MCP errors, failures, cancellation, and retry | End-to-end tests distinguished argument errors from Runner failure. The cancellation notification ended the client wait. The lab returned `lab_busy` while the worker finished. A retry then received a clean target. Fixture markers were absent from the default result and stderr. | Controlled inputs exercise rare Runner events separately. [Stdio tests](../tests/test_stdio.py) · [Runner event tests](../tests/test_lab.py) |
+| Common builtin project on both version pairs | The isolated Linux CLI baseline exercised a role, an included task, a template and a handler with zero changes on repeat. | Real catalog execution on both profiles remains open. [Run evidence and criteria](project-compatibility-0.3.md#native-builtin-project-on-both-version-pairs) |
 | Measured UX | For preview followed by a one-time write, both paths used two operations and passed all 7 attempts. | The benchmark measures the complete run and verification for ready-to-use YAML. Module discovery and model tokens were outside the measurement. [Method and results](ux-benchmark.md) |
+
+The 26 execution-report and recovery scenarios have test mappings above.
+Historical runs cover installed stdio discovery, structured failures, cancellation
+and isolation. The synthetic tests on the native baseline revision cover
+pre-dispatch lab validation, catalog inventory and result validation. A full
+installed-wheel run on the revision under acceptance is still needed to attach
+current evidence to the 26 scenarios. The previous paired benchmark covers
+the measured local UX criterion for the file fixture.
+[Acceptance specification](spec-agent-ansible-runs.md) · [CI matrix](ci.md)
 
 ## Reproduce the local checks
 
@@ -88,5 +98,5 @@ export HARNESS_TEST_PROFILES=1
 
 The fixed-image and CLI tests skip without `HARNESS_TEST_IMAGE`. The profile tests skip without `HARNESS_TEST_PROFILES=1`.
 
-- The CI matrix checks GPL metadata in the wheel and sdist and launches the installed stdio entry point outside the checkout on both CPython versions. A run on GitHub-hosted Ubuntu remains to be verified. [CI matrix](ci.md)
+- The CI matrix checks GPL metadata in the wheel and sdist and launches the installed stdio entry point outside the checkout on both CPython versions. The full hosted matrix for the revision under acceptance still needs a run record. [CI matrix](ci.md)
 - Protected CI permissions, independent reviewer authority, and production execution remain deployment criteria. [Approval record](approval.md) · [Roadmap](roadmap.md)
