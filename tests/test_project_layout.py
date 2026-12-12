@@ -11,6 +11,7 @@ from ansible_agent_harness.project_layout import (
     MAX_SNAPSHOT_JSON_BYTES,
     analyze_snapshot,
 )
+from ansible_agent_harness.snapshot import project_revision
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = [sys.executable, "-B", "-m", "ansible_agent_harness.project_layout"]
@@ -40,6 +41,34 @@ class ProjectLayoutTest(unittest.TestCase):
                 self.assertFalse(result["layout"]["project_root"]["roles"])
                 self.assertTrue(result["layout"]["entrypoint_directory"]["roles"])
                 self.assertTrue(result["layout"]["entrypoint_directory"]["group_vars"])
+
+    def test_included_role_assets_change_revision_without_disclosing_contents(self):
+        snapshot = example()
+        files, entry = snapshot["files"], snapshot["entrypoint"]
+        files[entry] = "- hosts: lab\n  roles: [sample]\n"
+        role = "playbooks/roles/sample"
+        assets = {
+            "tasks/main.yml": "- ansible.builtin.include_tasks: render.yml\n",
+            "tasks/render.yml": (
+                "- ansible.builtin.template: {src: message.j2, dest: /tmp/fixture}\n"
+                "  notify: Report\n"
+            ),
+            "templates/message.j2": "fixture-only {{ message }}\n",
+            "handlers/main.yml": "- name: Report\n  ansible.builtin.debug: {msg: done}\n",
+            "defaults/main.yml": "message: sample\n",
+        }
+        files.update({f"{role}/{path}": body for path, body in assets.items()})
+        result = analyze_snapshot(snapshot)
+        self.assertTrue(result["layout"]["entrypoint_directory"]["roles"])
+        self.assertFalse(result["layout"]["project_root"]["roles"])
+        self.assertNotIn("fixture-only", json.dumps(result))
+        revision = project_revision(files, entry)
+        for path in assets:
+            with self.subTest(path=path):
+                name = f"{role}/{path}"
+                edited = {**files, name: files[name] + "# changed-marker\n"}
+                self.assertNotEqual(project_revision(edited, entry), revision)
+                self.assertEqual(analyze_snapshot({**snapshot, "files": edited}), result)
 
     def test_reports_lexical_path_forms_without_reading_files_or_environment(self):
         snapshot = example()
