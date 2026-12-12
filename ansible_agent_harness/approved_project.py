@@ -316,7 +316,9 @@ def run_snapshot(
         return {**partial, "status": "unknown", "errors": [{"code": "worker_result_unknown"}]}
     if report["status"] == "passed" and report["effective_mode"] != "informational":
         raw = report["hosts"]
-        if (require_all and raw.keys() != permitted) or any(
+        if not report["hosts_complete"]:
+            report.update(status="failed", errors=[{"code": "incomplete_ssh_recap"}])
+        elif (require_all and raw.keys() != permitted) or any(
             c["failures"] or c["dark"] for c in raw.values()
         ):
             report.update(status="failed", errors=[{"code": "unsuccessful_ssh_hosts"}])

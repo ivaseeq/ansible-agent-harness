@@ -364,6 +364,31 @@ class HistoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(row["report"]["tasks"][0]["changed"])
         self.assertEqual(counter.read_bytes(), b"x")
 
+    async def test_c08_replay_restores_interrupted_history_from_signed_receipt(self):
+        run_id = uuid4().hex
+
+        def replay(*_):
+            return {
+                "run_id": run_id,
+                "delivery": "existing",
+                "status": "passed",
+                "effective_mode": "apply",
+            }
+
+        self.assertEqual((await self.history.run("apply", replay))["run_id"], run_id)
+        with self.history.db() as db:
+            db.execute(
+                "UPDATE runs SET state='running', wait_state='waiting' WHERE id=?", (run_id,)
+            )
+        args = {"run_id": run_id}
+        self.assertEqual(self.history.query("get_run", args)["execution_state"], "unknown")
+        self.history.query("reconcile_run", args)
+        self.assertEqual((await self.history.run("apply", replay))["run_id"], run_id)
+        saved = self.history.query("get_run", args)
+        self.assertEqual(saved["execution_state"], "passed")
+        self.assertEqual(saved["wait_state"], "disconnected")
+        self.assertEqual(len(self.history.query("list_runs", {})["runs"]), 1)
+
     def test_native_flag_parser_preserves_unusual_tokens(self):
         self.assertEqual(effective_mode("site.yml", ["-Cv"], None), "check")
         self.assertEqual(effective_mode("site.yml", ["--tags=--check"], None), "apply")

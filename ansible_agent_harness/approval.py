@@ -431,9 +431,12 @@ def execute_registered(
                 raise ApprovalError(
                     "Execution claimed. Reconcile target state before authorizing another write."
                 )
+            receipt = strict_json(existing["receipt"])
             return {
                 **operation_fields("apply", []),
-                **strict_json(existing["receipt"]),
+                "run_id": request_id.replace("-", ""),
+                "execution_state": receipt["status"],
+                **receipt,
                 "delivery": "existing",
             }
         validate_time(manifest, int(time.time()))

@@ -80,7 +80,7 @@ class RunHistory:
 
     @property
     def lock_path(self):
-        return self.path.with_suffix(".lock")
+        return self.path.with_name(self.path.name + ".lock")
 
     def db(self):
         db = sqlite3.connect(self.path, isolation_level=None, timeout=5)
@@ -117,12 +117,12 @@ class RunHistory:
             with lease, self.db() as db:
                 self.recover_rows(db)
 
-    def change(self, run_id, report, state=None):
+    def save_progress(self, run_id, report):
         safe = json.dumps(public_report(report))
         with self.db() as db:
             db.execute(
-                "UPDATE runs SET state=COALESCE(?,state), report=?, updated_at=? WHERE id=?",
-                (state, safe, time.time(), run_id),
+                "UPDATE runs SET report=?, updated_at=? WHERE id=?",
+                (safe, time.time(), run_id),
             )
 
     def request_cancel(self, run_id, detached=False):
@@ -172,7 +172,7 @@ class RunHistory:
             def progress(update):
                 nonlocal report
                 report = {**fields, **update}
-                self.change(run_id, report)
+                self.save_progress(run_id, report)
 
             with lease:
                 with self.db() as db:
@@ -197,6 +197,10 @@ class RunHistory:
                     if receipt_id:
                         db.execute("BEGIN IMMEDIATE")
                         if db.execute("SELECT 1 FROM runs WHERE id=?", (receipt_id,)).fetchone():
+                            db.execute(
+                                "UPDATE runs SET report=?, state=?, updated_at=? WHERE id=?",
+                                (safe, state, time.time(), receipt_id),
+                            )
                             db.execute("DELETE FROM runs WHERE id=?", (run_id,))
                             db.commit()
                             return report
