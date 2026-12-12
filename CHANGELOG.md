@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Pass operator SSH logins through the selected OpenSSH client and support FQDNs as inventory host names in trusted and signed runs.
+
 ## 0.1.3
 
 - Accept dotted SSH logins for operator inventory targets.

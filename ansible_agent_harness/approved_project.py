@@ -10,11 +10,31 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
-from .approval import IMAGE, ApprovalError, operator_file, strict_json
+from .approval import IMAGE, ApprovalError, operator_file, ssh_host_alias, strict_json
 from .client import docker_command, docker_local
 from .fingerprint import source_fingerprint
 from .operator import COUNTERS, run_native
 from .project import project_revision
+
+
+def literal_ssh_login(user):
+    return (
+        isinstance(user, str)
+        and bool(user)
+        and not any(token in user for token in ("{{", "{%", "{#"))
+        and not any(ord(char) < 32 or ord(char) == 127 for char in user)
+    )
+
+
+def open_ssh_preserves_login(user):
+    # Match the single User option produced by Ansible's native SSH plugin.
+    probe = subprocess.run(
+        ["ssh", "-G", "-F", "/dev/null", "-o", f'User="{user}"', "--", "harness.invalid"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=5,
+    )
+    return probe.returncode == 0 and b"user " + user.encode() in probe.stdout.split(b"\n")
 
 
 def host_variables(raw):
@@ -23,9 +43,7 @@ def host_variables(raw):
         raise ApprovalError("Use a static JSON inventory with one host group.")
     group, entry = next(iter(inventory.items()))
     hosts = {h: {**entry.get("vars", {}), **v} for h, v in entry["hosts"].items()}
-    if not hosts or any(
-        not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}", name) for name in hosts
-    ):
+    if not hosts or not all(ssh_host_alias(name) for name in hosts):
         raise ApprovalError("Invalid protected inventory alias.")
     return group, hosts
 
@@ -119,8 +137,8 @@ def review_targets(policy, names):
             account = entry.get("ansible_user")
             if (
                 not isinstance(endpoint["address"], str)
-                or not isinstance(account, str)
-                or not account
+                or not literal_ssh_login(account)
+                or "ansible_ssh_user" in entry
                 or type(endpoint["port"]) is not int
                 or not 1 <= endpoint["port"] <= 65535
             ):
@@ -151,6 +169,7 @@ def run_snapshot(
     permitted = set(selected) if execution_hosts is None else set(execution_hosts)
     if not permitted or not permitted <= selected.keys():
         raise ApprovalError("Invalid preview host set.")
+    endpoints = review_targets(policy, sorted(permitted))
     keys = {}
     for host, variables in selected.items():
         name = "unavailable"
@@ -178,6 +197,13 @@ def run_snapshot(
     payload = {
         "project": project,
         "keys": keys,
+        "logins": sorted(
+            {
+                target[phase]
+                for target in endpoints.values()
+                for phase in ("preview_user", "apply_user")
+            }
+        ),
         "known_hosts": inputs["known_hosts"].decode(),
         "inventory": inventory,
         "native_limit": native_limit,
@@ -213,6 +239,8 @@ def run_snapshot(
                 await process.wait()
 
     report = asyncio.run(collect())
+    if report.get("invalid_ssh_login"):
+        raise ApprovalError("OpenSSH could not preserve a literal SSH login.")
     raw = report["hosts"]
     if not isinstance(raw, dict) or set(raw) - permitted:
         raise ApprovalError("Unexpected SSH host in the worker recap.")
@@ -234,6 +262,9 @@ def worker():
     data = json.load(sys.stdin)
     if data["source"] != source_fingerprint():
         raise ValueError("Stale SSH worker")
+    if not all(open_ssh_preserves_login(user) for user in data["logins"]):
+        print(json.dumps({"invalid_ssh_login": True}))
+        return
     # Runner otherwise injects False before the native SSH plugin builds its argv.
     os.environ["ANSIBLE_HOST_KEY_CHECKING"] = "True"
     os.umask(0o077)

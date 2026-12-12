@@ -20,6 +20,7 @@ from .approval import (
     execute_registered,
     operator_file,
     save_request,
+    ssh_host_alias,
     strict_json,
 )
 from .approved_project import host_variables, read_identity, review_targets, run_snapshot
@@ -28,7 +29,6 @@ from .playbook import MAX_PLAYBOOK_BYTES
 from .project import PROPERTIES, project_args, project_revision, requirements_match
 
 ALIAS = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}")
-SSH_LOGIN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 NAMES = {"list_inventory_targets", "preview_inventory_project", "apply_inventory_project"}
 
 
@@ -124,7 +124,7 @@ def trusted_runtime(config, image):
     )
     parsed = strict_json(probe.stdout)
     hosts = parsed["hosts"]
-    if not hosts or any(not ALIAS.fullmatch(h) for h in hosts):
+    if not hosts or not all(ssh_host_alias(h) for h in hosts):
         raise ValueError("Invalid SSH host alias.")
     if any(
         k in variables
@@ -152,8 +152,8 @@ def trusted_runtime(config, image):
     identities = {}
     for mode, field in (("preview", "check_inventory"), ("apply", "inventory")):
         access = config[mode]
-        if set(access) != {"user", "key"} or not SSH_LOGIN.fullmatch(access["user"]):
-            raise ValueError("Invalid target SSH identity.")
+        if set(access) != {"user", "key"}:
+            raise ValueError("Provide a target SSH login and key.")
         keys = access["key"]
         keys = keys if isinstance(keys, dict) else dict.fromkeys(hosts, keys)
         scoped = {}
@@ -165,10 +165,7 @@ def trusted_runtime(config, image):
             identities[mode].add(public)
             scoped[h] = {**variables, "ansible_connection": "ssh", "ansible_user": access["user"]}
         inputs[field] = canonical({config["group"]: {"hosts": scoped}})
-    if (
-        config["preview"]["user"] == config["apply"]["user"]
-        or identities["preview"] & identities["apply"]
-    ):
+    if identities["preview"] & identities["apply"]:
         raise ValueError("Use separate SSH identities for preview and apply.")
     return Runtime(image, inputs)
 
