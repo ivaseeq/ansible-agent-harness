@@ -7,6 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from .execution import operation_fields
+
 _HOST = "lab"
 _COPY = "ansible.builtin.copy"
 _COMMAND = "ansible.builtin.command"
@@ -349,7 +351,12 @@ def run_lab(specs: list[dict], phases=_PHASES, *, include_diff=False, native_con
     """Run validated tasks after the caller bounds every input."""
     # Auto-add type for old-style copy specs without explicit type.
     specs = [{"type": "copy", **s} if "type" not in s else s for s in specs]
-    result = {"run_id": uuid4().hex, "status": "failed", "phases": []}
+    operation = "test" if len(phases) > 1 else "preview" if phases[0] == "check" else "apply"
+    modes = ["check" if phase == "check" else "apply" for phase in phases]
+    result = {
+        "run_id": uuid4().hex, "status": "failed", "phases": [],
+        **operation_fields(operation, modes),
+    }
     try:
         with TemporaryDirectory(prefix="ansible-harness-") as directory:
             work = Path(directory)
@@ -361,6 +368,7 @@ def run_lab(specs: list[dict], phases=_PHASES, *, include_diff=False, native_con
 
             for phase in phases:
                 phase_result = _run_phase(work / phase, tasks, phase, include_diff, task_modules)
+                phase_result.update(operation_fields(operation, ["check" if phase == "check" else "apply"]))
                 result["phases"].append(phase_result)
                 expect_absent = phase == "check"
                 verification_errors = _verify_postcondition(target, specs, tasks, expect_absent)

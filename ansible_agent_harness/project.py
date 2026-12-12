@@ -3,14 +3,12 @@
 import hashlib
 import json
 import re
-import shlex
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-import ansible_runner
-
+from .execution import operation_fields, run_native
 from .playbook import MAX_PLAYBOOK_BYTES, load_playbook
 
 OPERATIONS = {"preview": ("check",), "apply": ("apply",), "test": ("check", "apply", "repeat")}
@@ -124,48 +122,28 @@ def run_project(arguments, environment, cancelled):
             }
         }
         for phase in phases:
-            if cancelled():
-                break
-            counts = {}
-
-            def observe(event):
-                if event.get("event") == "playbook_on_stats":
-                    stats = event["event_data"]
-                    if set(stats.get("processed", {})) == {"lab"}:
-                        for counter in ("ok", "changed", "failures", "dark", "skipped"):
-                            count = stats.get(counter, {}).get("lab", 0)
-                            if type(count) is int and 0 <= count <= 2**31 - 1:
-                                counts[counter] = count
-                return False
-
             options = ["--check", "--diff", *args] if phase == "check" else args
-            private = root / phase
-            private.mkdir(mode=0o700)
-            result = ansible_runner.run(
-                private_data_dir=str(private),
-                project_dir=str(project),
-                playbook=entrypoint,
-                inventory=inventory,
-                cmdline=shlex.join(options),
-                quiet=True,
-                timeout=45,
-                settings={"suppress_output_file": True, "pexpect_timeout": 1},
-                event_handler=observe,
-                cancel_callback=cancelled,
+            result = run_native(
+                project, inventory, entrypoint, options, cancel=cancelled,
+                requested_operation=arguments["operation"], timeout=45,
             )
-            passed = (
-                result.status == "successful"
-                and result.rc == 0
-                and len(counts) == 5
-                and not counts["failures"]
-                and not counts["dark"]
-                and (phase != "repeat" or counts["changed"] == 0)
-            )
-            report["phases"].append(
-                {"phase": phase, "status": "passed" if passed else "failed", "counts": counts}
-            )
-            if not passed:
+            counts = {k: v for k, v in result["hosts"].get("lab", {}).items()
+                      if k in ("ok", "changed", "failures", "dark", "skipped")}
+            if result["status"] == "passed" and result["effective_mode"] != "informational":
+                if set(result["hosts"]) != {"lab"} or counts["failures"] or counts["dark"]:
+                    result.update(status="failed", errors=[{"code": "unexpected_host_outcomes"}])
+                elif phase == "repeat" and result["effective_mode"] == "apply" and counts["changed"]:
+                    result.update(status="failed", errors=[{"code": "not_idempotent"}])
+            report["phases"].append({**result, "phase": phase, "counts": counts})
+            if result["status"] != "passed":
+                report["status"] = result["status"]
+                break
+            if result["effective_mode"] == "informational":
+                report["status"] = "passed"
                 break
         else:
             report["status"] = "passed"
-    return report
+    return {
+        **report,
+        **operation_fields(arguments["operation"], [p["effective_mode"] for p in report["phases"]]),
+    }

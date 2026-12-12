@@ -113,13 +113,14 @@ def main():
     parser.add_argument(
         "--project-root", help="Optional Ansible project directory to snapshot for inventory runs"
     )
+    parser.add_argument("--history", help="Path to the local execution history SQLite file")
     args = parser.parse_args()
     if args.targets and not args.catalog or args.project_root and not args.targets:
         parser.error("--targets requires --catalog and --project-root requires --targets")
     if args.workspace:
         from .operator import serve_operator
 
-        serve_operator(args.workspace, args.inventory, args.check_inventory)
+        serve_operator(args.workspace, args.inventory, args.check_inventory, history_path=args.history)
         return
     if args.inventory or args.check_inventory:
         parser.error("--inventory and --check-inventory require --workspace")
@@ -128,7 +129,8 @@ def main():
         from .profiles import run_catalog
 
         run_catalog(
-            args.catalog, InventoryRuns(args.targets, args.project_root) if args.targets else None
+            args.catalog, InventoryRuns(args.targets, args.project_root) if args.targets else None,
+            history_path=args.history,
         )
         return
     try:
