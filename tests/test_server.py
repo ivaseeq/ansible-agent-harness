@@ -6,6 +6,29 @@ from unittest.mock import patch
 from ansible_agent_harness import server
 
 
+class RestrictedLabTargetTest(unittest.TestCase):
+    def test_only_lab_reaches_backend(self):
+        task = {"ansible.builtin.copy": {"dest": "sample.txt", "content": "sample", "mode": "0600"}}
+        doc = {"options": {key: {} for key in task["ansible.builtin.copy"]}}
+        for tool in ("preview_playbook", "apply_playbook", "test_playbook"):
+            with (
+                self.subTest(tool=tool),
+                patch("ansible_agent_harness.schema.installed_doc", return_value=doc) as lookup,
+                patch.object(server, "run_lab", return_value={"status": "passed"}) as backend,
+            ):
+                play = {"hosts": "other", "gather_facts": False, "tasks": [task]}
+                rejected = server.dispatch(tool, {"playbook": [play]})
+                self.assertEqual(rejected["status"], "invalid")
+                self.assertEqual(rejected["errors"][0]["code"], "invalid_hosts")
+                self.assertEqual(rejected["errors"][0]["path"], "$[0].hosts")
+                lookup.assert_not_called()
+                backend.assert_not_called()
+
+                accepted = server.dispatch(tool, {"playbook": [{**play, "hosts": "lab"}]})
+                self.assertEqual(accepted["status"], "passed")
+                backend.assert_called_once()
+
+
 class CancellationTest(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_caller_cannot_overlap_its_running_lab(self):
         started = threading.Event()

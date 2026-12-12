@@ -181,6 +181,13 @@ class CatalogLabContractTest(unittest.TestCase):
                 self.assertEqual(result["effective_mode"], "check")
                 self.assertEqual([p["phase"] for p in result["phases"]], ["check"])
 
+    def test_catalog_rejects_caller_supplied_inventory_before_backend(self):
+        request = {**self.request, "inventory": {"all": {"hosts": {"other": {}}}}}
+        with patch("ansible_agent_harness.project.run_native") as backend:
+            result = run_project(request, lambda: self.profiles["current"], lambda: False)
+        backend.assert_not_called()
+        self.assertEqual(result, {"status": "invalid", "errors": [{"code": "invalid_project"}]})
+
     def test_preview_rejects_unexpected_host_outcomes(self):
         for hosts in ([], ["localhost"], ["lab", "other"]):
             with self.subTest(hosts=hosts):

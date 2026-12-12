@@ -19,7 +19,15 @@ environment. The operator workspace accepts all installed Ansible modules.
 Call `prepare_environment` with a profile name or a Python version, Core
 version and collection version mapping. Pass its returned profile to
 `run_project`, with `files`, `entrypoint`, `operation` and an optional native
-argument array. Use `hosts: lab` for the local disposable target. The operation
+argument array. Use `hosts: lab` for the local disposable target. The catalog
+supplies a local inventory containing only `lab` and rejects an `inventory`
+field in the project request. Ansible resolves play targets. For a successful
+non-informational phase, Harness checks the reported hosts after Runner
+returns and rejects any set other than exactly `lab` with
+`unexpected_host_outcomes`. The [restricted lab tools](#playbook-input)
+check the literal `hosts` field before calling the lab backend.
+
+The operation
 can be `preview`, `apply` or `test`. With default arguments, `test` runs check,
 apply and repeat on the same target and expects zero changes on repeat.
 [Project example](quickstart.md#run-a-role-from-an-ansible-project)
