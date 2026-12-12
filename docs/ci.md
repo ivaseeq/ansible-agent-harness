@@ -26,8 +26,17 @@ network, credentials or Docker socket. Provide Bash, Git, tar, uv, both
 interpreters and cached wheels matching `requirements.lock` for the platform.
 The [offline check](../ci/check_offline.sh) builds from committed files,
 installs the wheel and tests synthetic project snapshots, dependency
-diagnostics and release metadata outside the source directory. It does
-not start the launcher or exercise Ansible execution.
+diagnostics and release metadata outside the source directory. The tests
+and fixtures come from the Git archive locally and from the checkout in
+the full hosted job. Both Python distributions exclude the test tree.
+
+The [compatibility test](../tests/test_project_compatibility.py) starts
+the installed catalog launcher for MCP initialization and tool discovery
+only. It checks the [localhost fixture](../tests/fixtures/builtin-local/site.yml)
+against the advertised input schema and both profile definitions offline.
+The fixture uses an explicit local connection for native workspace checks.
+Catalog execution expects [`hosts: lab`](api.md#native-project-in-the-catalog).
+The offline check neither prepares images nor runs playbooks.
 
 ```sh
 TEST_PYTHON=3.12.16 bash ci/check_offline.sh &&
