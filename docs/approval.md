@@ -54,13 +54,8 @@ CI accepts up to 2 MiB of YAML or JSON playbook source, including whitespace. Th
 
 After a failure before commit, a still-valid decision can be submitted again. After commit, an exact replay can return the original receipt even after expiration. Modified statement, signature, or playbook bytes, a different request ID, or changed CI binding values are rejected. The operator can inspect `decision`, `signature`, and `registered_at` in the `requests` table by `id`. Stage a new request for an expired unregistered decision or changed approval material and ask the independent reviewer for a fresh decision.
 
-## Verify the local flow
-
-```sh
-.venv/bin/python -m unittest discover -s tests -p test_approval.py -v
-```
-
-The unit tests use temporary Ed25519 keys, OpenSSH, and a temporary SQLite database. They substitute controlled responses from the lab client. The E2E suite also runs the stdio retest with a pinned local image. Review independence, protected CI permissions, package delivery, and ledger durability depend on the operator's deployment. [CI checks and commands](ci.md)
+Review independence, protected CI permissions, package delivery, and ledger
+durability depend on the operator's deployment.
 
 ## Optional approval for operator projects
 

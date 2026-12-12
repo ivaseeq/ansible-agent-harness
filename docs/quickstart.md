@@ -98,7 +98,7 @@ wheel from the same checkout.
 
 ## Run a role from an Ansible project
 
-Prepare the `compat` profile and open [the example project](../examples/project).
+From the source checkout, prepare the `compat` profile and open `examples/project`.
 It installs a template, runs a handler and uses `ansible.posix.mount` to update
 a temporary fstab. Assemble the tool arguments from the files with Python.
 

@@ -1,0 +1,14 @@
+# Public source-archive documentation and static examples.
+include SECURITY.md
+include docs/api.md
+include docs/approval.md
+include docs/catalog-inventory.md
+include docs/managed-python.md
+include docs/project-layout-analysis.md
+include docs/quickstart.md
+include docs/requirements-analysis.md
+include examples/copy.json
+include examples/copy.yml
+include examples/project-layout/snapshot.json
+include examples/requirements/mixed.yml
+prune tests

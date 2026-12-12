@@ -10,7 +10,8 @@ Start the stdio launcher with
 `run_playbook` tool executes the project's entrypoint through native Ansible
 Runner and accepts ordinary CLI arguments, roles, handlers and collections.
 
-For an isolated test, launch with `--catalog examples/environments.json`.
+For an isolated test from the source checkout, launch with
+`--catalog examples/environments.json`.
 The catalog prepares the requested Python, Ansible Core and collection
 versions. Use `run_project` to run an ordinary playbook in a disposable
 container. Catalog and fixed-image modes both expose the
@@ -26,7 +27,7 @@ For modules with managed-host Python dependencies, the optional `harness_remote_
 
 Install the launcher in the Python environment you use for Ansible. The
 quickstart uses CPython 3.13.18 and uv. The optional Docker lab requires
-Linux containers, BuildKit and a local Docker socket. [Quickstart](docs/quickstart.md) · [CI checks](docs/ci.md)
+Linux containers, BuildKit and a local Docker socket. [Quickstart](docs/quickstart.md)
 
 | Lab profile | CPython | Ansible Core | Ansible Runner | Additional collections |
 |---|---|---|---|---|
@@ -49,14 +50,9 @@ This restricted-lab example uses `ansible.builtin.copy`.
 
 ## Development
 
-- [Contributing](CONTRIBUTING.md) and [GitHub CI checks](docs/ci.md)
-- [Security policy](SECURITY.md), [changelog](CHANGELOG.md), and [release rehearsal and licensing](docs/release.md)
-- [Requirements](docs/spec-agent-ansible-runs.md), [design](docs/design.md), and [implementation roadmap](docs/roadmap.md)
-- [Acceptance matrix](docs/acceptance.md) and [local MCP and CLI measurements](docs/ux-benchmark.md)
-- [Lab experiments](docs/experiments.md), [recorded observations](docs/observations.json), and [historical research](docs/research.md)
-- [Operator approval record](docs/approval.md) for recording a signed independent decision after a local retest. The current CI workflow tests the lab.
-- [Language and process boundaries](docs/adr-001-mcp-stack.md) and [component precedents](docs/adr-002-local-component-precedents.md)
+See `CONTRIBUTING.md` in the source checkout for development and release
+references. [Security policy](SECURITY.md)
 
 ## License
 
-The Harness source code is licensed under GNU GPL version 3 or later. [License text](LICENSE) · [Third-party notices and distribution review](docs/third-party-notices.md)
+The Harness source code is licensed under GNU GPL version 3 or later. [License text](LICENSE)

@@ -15,7 +15,7 @@ entrypoint. For the stock image it reports `/etc/ansible/ansible.cfg` as the
 selected config because the image sets `ANSIBLE_CONFIG` and creates that file.
 The snapshot configs are visible for inspection. The stock profile uses the
 image config, even when the root config and playbook are at the same level.
-[Dockerfile](../Dockerfile) · [Catalog profiles](../examples/environments.json)
+See `Dockerfile` and `examples/environments.json` in the source checkout.
 
 ## How Core finds the configuration
 

@@ -34,8 +34,8 @@ Each entry names an operator-controlled group in a native Ansible INI or YAML in
 
 ```ini
 [web]
-web01 ansible_host=10.0.1.10
-web02 ansible_host=10.0.1.11
+web01 ansible_host=192.0.2.10
+web02 ansible_host=192.0.2.11
 ```
 
 Use the Ansible inventory name, including a fully qualified name such as `web01.example.org`, in `--limit`, per-host key maps and `known_hosts`. Inventory names used in this SSH path must be literal host names without Ansible pattern operators or SSH option separators.

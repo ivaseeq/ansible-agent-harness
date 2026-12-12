@@ -140,8 +140,7 @@ The lab builds tasks from the fields in the table, so additional documented
 options may pass validation and still be dropped. Modules outside the table,
 including `shell`, `raw` and `script`, are rejected by the restricted tools.
 [Validator](../ansible_agent_harness/schema.py#L303-L439) ·
-[Task construction](../ansible_agent_harness/lab.py#L183-L237) ·
-[Module validation tests](../tests/test_modules.py)
+[Task construction](../ansible_agent_harness/lab.py#L183-L237)
 
 [Example YAML](../examples/copy.yml) · [Equivalent JSON](../examples/copy.json)
 
@@ -156,8 +155,7 @@ including `shell`, `raw` and `script`, are rejected by the restricted tools.
 
 The lab requires a successful outcome for every task. Validation alone can
 succeed for tasks that are later skipped.
-[Phase checks](../ansible_agent_harness/lab.py#L122-L155) ·
-[Phase result tests](../tests/test_lab.py#L52-L124)
+[Phase checks](../ansible_agent_harness/lab.py#L122-L155)
 
 For check mode, `absent` labels the empty-directory postcondition. For apply
 and repeat, `exact` labels the checks applicable to each task.
@@ -165,8 +163,7 @@ and repeat, `exact` labels the checks applicable to each task.
 that an existing result is a regular file, checks the mode if requested,
 and permits a missing result for `state: absent`. `command` and `stat` add
 no per-task filesystem postcondition.
-[Filesystem checks](../ansible_agent_harness/lab.py#L248-L283) ·
-[Copy postcondition tests](../tests/test_lab.py#L193-L231)
+[Filesystem checks](../ansible_agent_harness/lab.py#L248-L283)
 
 Read tool data from `structuredContent`. Worker results also include a JSON text copy for older clients. Discovery success is `status: ok`, validation success is `status: valid`, and run success is `status: passed`. Worker replies include `environment_id`, a full local Docker image ID. Catalog errors can occur before an image is available.
 
@@ -189,7 +186,7 @@ An unregistered tool name returns JSON-RPC error `-32602` with the message `Unkn
 | `unknown_environment_profile`, `environment_not_prepared` | List the profiles and prepare one before using it. |
 | `environment_build_failed`, `environment_build_timeout`, `environment_probe_failed`, `environment_version_mismatch`, `environment_unavailable` | Check the local Docker connection, trusted build context, and pinned image inputs. Reconnect and prepare again if a cached image was removed. |
 | `lab_busy` | Wait for the active lab operation to finish and retry. |
-| `unexpected_change_count` | In the restricted lab, `check` and `apply` require one reported change per task, and `repeat` requires zero. A read-only `stat` task reporting `changed=0` fails `check` or `apply` even when Ansible succeeds with `rc=0`. [Synthetic phase test](../tests/test_lab.py#L125-L152) |
+| `unexpected_change_count` | In the restricted lab, `check` and `apply` require one reported change per task, and `repeat` requires zero. A read-only `stat` task reporting `changed=0` fails `check` or `apply` even when Ansible succeeds with `rc=0`. The source checkout covers this in `tests/test_lab.py:125`. |
 | Run `failed`, phase `failed`, `timeout` or `canceled` | Inspect the phase outcomes and postcondition. A phase can fail on Runner execution, missing or unexpected events, or a mismatch in actual files, bytes, or mode. |
 | `internal_error`, `lab_io` | Check the local launcher and environment. If the error persists, report a sanitized reproduction with the profile or image ID and error code. |
 

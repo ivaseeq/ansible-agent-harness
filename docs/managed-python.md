@@ -1,6 +1,6 @@
 # Python dependencies on SSH targets
 
-Ansible Core, Runner, action plugins and collection discovery use the selected Docker controller. A Python module sent over SSH imports libraries using the **managed host's** Python. For a module with target-side dependencies, add the optional `harness_remote_venv` role to your ordinary playbook and scope `ansible_python_interpreter` to the tasks that need its result. [Interpreter discovery](https://docs.ansible.com/projects/ansible/latest/reference_appendices/interpreter_discovery.html) · [Complete example](../examples/remote-python/site.yml)
+Ansible Core, Runner, action plugins and collection discovery use the selected Docker controller. A Python module sent over SSH imports libraries using the **managed host's** Python. For a module with target-side dependencies, add the optional `harness_remote_venv` role to your ordinary playbook and scope `ansible_python_interpreter` to the tasks that need its result. The source checkout has a complete example in `examples/remote-python`. [Interpreter discovery](https://docs.ansible.com/projects/ansible/latest/reference_appendices/interpreter_discovery.html)
 
 ```yaml
 - hosts: web

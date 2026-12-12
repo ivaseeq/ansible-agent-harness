@@ -23,3 +23,16 @@ For dependency changes, update the source pins and regenerate the hash-locked fi
 For consequential changes, check the official documentation for the versions in use and compare viable approaches against the behavior, compatibility, installation cost, or performance that matters to the change. Record the evidence and limits in a linked ADR or the design document. Ask an independent reviewer to check the design and actual verification results. Resolve material changes to the user experience or product scope with the owner before implementation. [Example architecture decision](docs/adr-001-mcp-stack.md) · [Example measured comparison](docs/ux-benchmark.md)
 
 GitHub recognizes this file as the repository's contributor guide. [GitHub contributor documentation](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/setting-guidelines-for-repository-contributors)
+
+## Source checkout references
+
+Keep the public source archive documents and examples listed by name in
+`MANIFEST.in`. To check a built source archive from the checkout, run
+`python -I tests/check_distribution.py --sdist-only /path/to/dist`.
+
+- [Changelog](CHANGELOG.md), [release procedures](docs/release.md), and [third-party notices](docs/third-party-notices.md)
+- [Requirements](docs/spec-agent-ansible-runs.md), [design](docs/design.md), and [roadmap](docs/roadmap.md)
+- [Acceptance matrix](docs/acceptance.md), [0.3 compatibility matrix](docs/project-compatibility-0.3.md), and [MCP and CLI measurements](docs/ux-benchmark.md)
+- [Lab experiments](docs/experiments.md), [recorded observations](docs/observations.json), and [research](docs/research.md)
+- [Catalog](examples/environments.json), [role example](examples/project), and [managed Python example](examples/remote-python)
+- [Module validation tests](tests/test_modules.py), [lab phase and postcondition tests](tests/test_lab.py), and [approval tests](tests/test_approval.py)
